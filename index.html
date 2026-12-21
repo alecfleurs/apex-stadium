@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="description" content="Trackmania-style 3D time-trial racer with ghosts, medals and a seeded track generator.">
+<meta name="author" content="Idea by Aleksandar Cvetković. Built together by him and Claude (Anthropic).">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Apex Stadium · Time Trial</title>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="tl" class="hud">
+  <select id="trackSel" class="sel" aria-label="Track"></select>
+  <button class="btn" id="btnRestart" title="Restart (R)"></button>
+  <button class="btn" id="btnGhost" title="Ghost on/off"></button>
+  <button class="btn" id="btnMute" title="Mute"></button>
+  <button class="btn" id="btnTune" title="Tuning"></button>
+  <button class="btn" id="btnCode" title="Track code"></button>
+  <button class="btn" id="btnCam" title="Camera (C)"></button>
+  <button class="btn" id="btnTouch" title="Touch controls"></button>
+</div>
+
+<div id="tc" class="hud">
+  <div id="timer">00:00.000</div>
+  <div id="delta"></div>
+  <div id="sub"><span id="cpInfo">CP 0/0</span><span id="pbInfo">PB --:--.---</span></div>
+</div>
+
+<div id="speedo" class="hud"><div id="spd">0</div><small>KM/H</small><div id="boostbar"><i id="boostFill"></i></div></div>
+<div id="center" class="hud"><div id="count"></div><div id="msg"></div></div>
+<div id="help" class="hud">W/↑ gas · S/↓ brake · A D steer · brake+steer = drift · R restart · Enter respawn at CP · C camera</div>
+
+<div id="finish" class="panel hidden">
+  <div id="ftTitle">FINISH</div>
+  <div id="ftTime">00:00.000</div>
+  <div id="ftDelta"></div>
+  <div id="ftMedal"></div>
+  <div id="ftPb"></div>
+  <button class="pill acc" id="ftRetry">Retry (R)</button>
+</div>
+
+<div id="drawer">
+  <div class="dh"><b>Tuning</b><button class="pill" id="tuneReset">Defaults</button><button class="btn" id="tuneClose" title="Close">✕</button></div>
+  <div id="tuneList"></div>
+  <p class="note">Changes apply instantly and are saved on this device. Personal bests are stored per track regardless of tuning. Medal times come from a cautious robot driver on default tuning.</p>
+  <p class="note" id="appVersion"></p>
+</div>
+
+<div id="codeModal" class="modal hidden">
+  <div class="card">
+    <h3>Track Code</h3>
+    <p>Copy the current track as a Base64 code, or paste one (raw JSON also works) to import and drive it.</p>
+    <textarea id="codeText" spellcheck="false"></textarea>
+    <div class="err" id="codeErr"></div>
+    <div class="row">
+      <button class="pill" id="codeCopy">Copy current</button>
+      <button class="pill acc" id="codeImport">Import &amp; drive</button>
+      <button class="pill" id="codeClose">Close</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="genModal" class="modal hidden">
+  <div class="card">
+    <h3>Generate a track</h3>
+    <p>Same seed, difficulty and length always build the same track, so you can share a seed to race the same layout. Every generated track is test-driven before you get it.</p>
+    <label class="flabel">Seed</label>
+    <div class="seedrow"><input id="genSeed" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="pill" id="genDice" type="button">Random</button></div>
+    <label class="flabel">Difficulty</label><div class="segs" id="genDiff"></div>
+    <label class="flabel">Length</label><div class="segs" id="genLen"></div>
+    <div class="err" id="genErr"></div>
+    <div class="row"><button class="pill" id="genClose" type="button">Cancel</button><button class="pill acc" id="genGo" type="button">Generate &amp; drive</button></div>
+  </div>
+</div>
+
+<div id="touch">
+  <div class="tz" id="tzLeft"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 5l-8 7 8 7z"/></svg></div>
+  <div class="tz" id="tzRight"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 5l8 7-8 7z"/></svg></div>
+  <div class="tz" id="tzBrake">BRAKE</div>
+  <div class="tz" id="tzGas">GAS</div>
+  <div id="tbRow">
+    <button class="btn" id="tbAuto" title="Auto-accelerate">AUTO</button>
+    <button class="btn" id="tbRespawn" title="Respawn at checkpoint">CP</button>
+    <button class="btn" id="tbRestart" title="Restart"></button>
+  </div>
+</div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,425 @@
+import * as THREE from 'three';
+import { GROUND_Y, DT, GHOST_EVERY, UP, SUN_DIR, SKY, clamp, lerp, mulberry32, fmtTime, fmtDelta, hashStr, b64enc, b64dec, Store, TUNING_SPEC, DEFAULT_TUNING, ICON } from './constants.js';
+import { createAssets } from './assets.js';
+import { buildCar } from './car.js';
+import { BUILTIN_TRACKS } from './tracks.js';
+import { generateTrack, randomSeed, GEN_DIFFICULTIES, GEN_LENGTHS } from './TrackGenerator.js';
+import { runAutopilot, medalTimes, medalFor, AUTOPILOT_VERSION } from './Autopilot.js';
+import { TrackBuilder, detectGateCrossings } from './TrackBuilder.js';
+import { PhysicsEngine } from './PhysicsEngine.js';
+import { GhostRecorder } from './GhostRecorder.js';
+import { AudioEngine } from './AudioEngine.js';
+import { InputManager } from './InputManager.js';
+
+/* ===================== GameController ===================== */
+const _pos = new THREE.Vector3(), _quat = new THREE.Quaternion(), _gp = new THREE.Vector3(), _gq = new THREE.Quaternion();
+const _fwd = new THREE.Vector3(), _vd = new THREE.Vector3(), _tgt = new THREE.Vector3(), _off = new THREE.Vector3();
+const _l = new THREE.Vector3(), _m = new THREE.Matrix4();
+const hexVec = h => { const n = parseInt(h.slice(1), 16); return new THREE.Vector3((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
+
+export class GameController {
+  constructor() {
+    this.canvas = document.getElementById('gl');
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75)); r.setSize(innerWidth, innerHeight, false);
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.NoToneMapping;
+    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color(SKY.horizon);
+    this.scene.fog = new THREE.Fog(new THREE.Color(SKY.horizon), 170, 1250);
+    this.camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.1, 4500);
+    this.A = createAssets(r);
+    this._world();
+    this.tuning = Object.assign({}, DEFAULT_TUNING, Store.get('apex.tuning', {}));
+    this.track = new TrackBuilder(this.scene, this.A);
+    this.physics = new PhysicsEngine(this.track, this.tuning);
+    this.ghost = new GhostRecorder(); this.audio = new AudioEngine(); this.input = new InputManager();
+    this.car = buildCar(this.A, false); this.scene.add(this.car.root);
+    this.ghostCar = buildCar(this.A, true); this.ghostCar.root.visible = false; this.scene.add(this.ghostCar.root);
+    const sg = new THREE.PlaneGeometry(2.5, 5.6); sg.rotateX(-Math.PI / 2);
+    this.shadow = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map: this.A.T.blob, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+    this.scene.add(this.shadow);
+    this.camMode = Store.get('apex.cam', 0) | 0; this.ghostOn = Store.get('apex.ghost', true) !== false;
+    this.touchMode = Store.get('apex.touch', window.matchMedia('(pointer: coarse)').matches);
+    this.camOffset = new THREE.Vector3(); this.camFwd = new THREE.Vector3(0, 0, 1); this.camY = 0; this.camRoll = 0; this.fov = 65; this.snapCam = true;
+    this.state = 'intro'; this.raceTicks = 0; this.finalTime = null; this.nextCp = 0; this.splits = []; this.lastCp = null; this.pb = null;
+    this.msgT = 0; this.deltaT = 0; this.countT = 0; this.lastInp = { throttle: false, brake: false, steer: 0 };
+    this.customTracks = Store.get('apex.custom', []);
+    this._ui(); this._bind();
+    const last = Store.get('apex.lastTrack', 'stadium-loop');
+    this.loadTrack(this.findTrack(last) ? last : 'stadium-loop', false);
+    this.state = 'intro'; this._msg('Tap or press any key to start');
+    addEventListener('resize', () => this._resize());
+    document.addEventListener('visibilitychange', () => { this.audio.suspend(document.hidden); if (!document.hidden && this.state !== 'intro') this._wake(true); });
+    this.last = performance.now(); this.acc = 0; this.frame = this.frame.bind(this); requestAnimationFrame(this.frame);
+  }
+
+  /* ---------- static world ---------- */
+  _world() {
+    const s = this.scene;
+    s.add(new THREE.HemisphereLight(0xeaf4ff, 0x6a8f4a, 1.9));
+    const d = new THREE.DirectionalLight(0xfff3df, 2.4); d.position.copy(SUN_DIR).multiplyScalar(200); s.add(d);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(2200, 32, 16), new THREE.ShaderMaterial({
+      uniforms: { top: { value: hexVec(SKY.top) }, hor: { value: hexVec(SKY.horizon) }, bot: { value: hexVec(SKY.bottom) }, sun: { value: SUN_DIR } },
+      vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform vec3 top,hor,bot,sun; varying vec3 vD; void main(){ vec3 d=normalize(vD); float h=d.y; vec3 c = h>0.0 ? mix(hor, top, pow(clamp(h,0.0,1.0),0.55)) : mix(hor, bot, clamp(-h*4.0,0.0,1.0)); float s=max(dot(d,sun),0.0); c += vec3(1.0,0.96,0.85)*(pow(s,900.0)*1.4 + pow(s,14.0)*0.16); gl_FragColor = vec4(c,1.0); }',
+      side: THREE.BackSide, depthWrite: false, fog: false
+    }));
+    sky.frustumCulled = false; sky.renderOrder = -10; s.add(sky); this.sky = sky;
+    const gg = new THREE.PlaneGeometry(7000, 7000); gg.rotateX(-Math.PI / 2);
+    this.A.T.grass.repeat.set(175, 175);
+    const ground = new THREE.Mesh(gg, this.A.M.grass); ground.position.y = GROUND_Y; s.add(ground);
+    const rnd = mulberry32(99), n = 170;
+    const bg = new THREE.BoxGeometry(1, 1, 1); bg.translate(0, 0.5, 0);
+    const im = new THREE.InstancedMesh(bg, new THREE.MeshLambertMaterial({ color: 0x9fb4c9 }), n), m4 = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2, rad = 720 + rnd() * 480, w = 25 + rnd() * 50, h = 30 + Math.pow(rnd(), 2) * 230;
+      m4.compose(new THREE.Vector3(Math.cos(a) * rad, GROUND_Y, Math.sin(a) * rad), new THREE.Quaternion().setFromAxisAngle(UP, rnd() * 3), new THREE.Vector3(w, h, 20 + rnd() * 50));
+      im.setMatrixAt(i, m4);
+    }
+    s.add(im);
+    this.standMats = {
+      seats: new THREE.MeshLambertMaterial({ map: this.A.T.seats }), conc: new THREE.MeshLambertMaterial({ color: 0x8e99a6 }),
+      roof: new THREE.MeshLambertMaterial({ color: 0xe4eaf1 }), pole: new THREE.MeshLambertMaterial({ color: 0x6b7480 }),
+      lamp: new THREE.MeshBasicMaterial({ color: 0xfffbe6 })
+    };
+  }
+  _buildEnvironment(bd) {
+    if (this.env) { this.scene.remove(this.env); this.env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.userData.ownMat) { o.material.map.dispose(); o.material.dispose(); } }); }
+    const g = this.env = new THREE.Group(), m = 48, SM = this.standMats;
+    const x0 = bd.minX - m, x1 = bd.maxX + m, z0 = bd.minZ - m, z1 = bd.maxZ + m, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const stand = (len, x, z, ry) => {
+      const s = new THREE.Group();
+      for (let i = 0; i < 5; i++) { const h = 1.4 + i * 1.7, b = new THREE.Mesh(new THREE.BoxGeometry(len, h, 4.6), [SM.conc, SM.conc, SM.seats, SM.conc, SM.conc, SM.conc]); b.position.set(0, h / 2, 2.3 + i * 4.6); s.add(b); }
+      const back = new THREE.Mesh(new THREE.BoxGeometry(len, 15, 1), SM.conc); back.position.set(0, 7.5, 24); s.add(back);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.6, 26), SM.roof); roof.position.set(0, 16, 12); roof.rotation.x = -0.06; s.add(roof);
+      const bt = this.A.T.board.clone(); bt.needsUpdate = true; bt.repeat.set(Math.max(1, Math.round(len / 18)), 1);
+      const bm = new THREE.MeshBasicMaterial({ map: bt }); const board = new THREE.Mesh(new THREE.BoxGeometry(len, 1.5, 0.3), bm); board.position.set(0, 0.75, -1.5); board.userData.ownMat = true; s.add(board);
+      s.position.set(x, GROUND_Y, z); s.rotation.y = ry; g.add(s);
+    };
+    stand(x1 - x0, cx, z1, 0); stand(x1 - x0, cx, z0, Math.PI); stand(z1 - z0, x1, cz, Math.PI / 2); stand(z1 - z0, x0, cz, -Math.PI / 2);
+    for (const [x, z] of [[x0 - 8, z0 - 8], [x1 + 8, z0 - 8], [x0 - 8, z1 + 8], [x1 + 8, z1 + 8]]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 44, 8), SM.pole); pole.position.set(x, 22, z); g.add(pole);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(9, 4.5, 0.8), SM.lamp); head.position.set(x, 45, z); head.lookAt(cx, 0, cz); g.add(head);
+    }
+    this.scene.add(g);
+  }
+
+  /* ---------- UI ---------- */
+  _ui() {
+    const $ = id => document.getElementById(id); this.$ = $;
+    this.el = { timer: $('timer'), delta: $('delta'), cp: $('cpInfo'), pb: $('pbInfo'), spd: $('spd'), boost: $('boostFill'), count: $('count'), msg: $('msg'), finish: $('finish') };
+    $('btnRestart').innerHTML = ICON.restart; $('tbRestart').innerHTML = ICON.restart; $('btnGhost').innerHTML = ICON.ghost;
+    $('btnTune').innerHTML = ICON.tune; $('btnCode').innerHTML = ICON.code; $('btnCam').innerHTML = ICON.cam; $('btnTouch').innerHTML = ICON.touch;
+    this._syncButtons();
+    const list = $('tuneList'); this.tuneInputs = {};
+    for (const s of TUNING_SPEC) {
+      const row = document.createElement('div'); row.className = 'trow';
+      row.innerHTML = `<label>${s.label}<span></span></label><input type="range" min="${s.min}" max="${s.max}" step="${s.step}">`;
+      const inp = row.querySelector('input'), span = row.querySelector('span');
+      const show = () => { const v = this.tuning[s.k]; span.textContent = s.fmt ? s.fmt(v) : (+v).toFixed(s.step < 1 ? 2 : 0); };
+      inp.value = this.tuning[s.k]; show();
+      inp.addEventListener('input', () => { this.tuning[s.k] = parseFloat(inp.value); show(); Store.set('apex.tuning', this.tuning); });
+      this.tuneInputs[s.k] = { inp, show }; list.appendChild(row);
+    }
+  }
+  _syncButtons() {
+    const $ = this.$;
+    $('btnMute').innerHTML = this.audio && this.audio.muted ? ICON.mute : ICON.sound;
+    $('btnGhost').classList.toggle('off', !this.ghostOn);
+    $('btnTouch').classList.toggle('active', this.touchMode);
+    $('btnCam').classList.toggle('active', this.camMode === 1);
+    $('tbAuto').classList.toggle('active', this.input ? this.input.autoAccel : false);
+    document.body.classList.toggle('touch', this.touchMode);
+  }
+  _bind() {
+    const $ = this.$, I = this.input;
+    const click = (id, f) => $(id).addEventListener('click', e => { e.stopPropagation(); this.audio.init(); f(); e.currentTarget.blur(); });
+    click('btnRestart', () => this.quickRestart()); click('tbRestart', () => this.quickRestart()); click('ftRetry', () => this.quickRestart());
+    click('tbRespawn', () => this.respawn());
+    click('btnGhost', () => { this.ghostOn = !this.ghostOn; Store.set('apex.ghost', this.ghostOn); this._syncButtons(); });
+    click('btnMute', () => { this.audio.setMuted(!this.audio.muted); this._syncButtons(); });
+    click('btnCam', () => this.toggleCam());
+    click('btnTouch', () => { this.touchMode = !this.touchMode; Store.set('apex.touch', this.touchMode); this._syncButtons(); });
+    click('tbAuto', () => { I.autoAccel = !I.autoAccel; Store.set('apex.auto', I.autoAccel); this._syncButtons(); });
+    click('btnTune', () => $('drawer').classList.toggle('open'));
+    click('tuneClose', () => $('drawer').classList.remove('open'));
+    click('tuneReset', () => { Object.assign(this.tuning, DEFAULT_TUNING); Store.set('apex.tuning', this.tuning); for (const k in this.tuneInputs) { this.tuneInputs[k].inp.value = this.tuning[k]; this.tuneInputs[k].show(); } });
+    click('btnCode', () => { $('codeText').value = this.exportCode(); $('codeErr').textContent = ''; $('codeModal').classList.remove('hidden'); });
+    click('codeClose', () => $('codeModal').classList.add('hidden'));
+    click('codeCopy', () => { const c = this.exportCode(); $('codeText').value = c; $('codeText').select(); (navigator.clipboard ? navigator.clipboard.writeText(c) : Promise.reject()).then(() => { $('codeErr').textContent = ''; this._msg('Track code copied', 1.4); }).catch(() => { document.execCommand && document.execCommand('copy'); }); });
+    click('codeImport', () => { try { this.importCode($('codeText').value); $('codeModal').classList.add('hidden'); } catch (e) { $('codeErr').textContent = e.message; } });
+    $('trackSel').addEventListener('change', e => {
+      this.audio.init(); const v = e.target.value; e.target.blur();
+      if (v === '__gen') { e.target.value = this.trackId; this.openGenerator(); return; }
+      this.loadTrack(v, true);
+    });
+    this._bindGenerator();
+    I.on('any', () => { this.audio.init(); if (this.state === 'intro') this.restart(true); });
+    I.on('restart', () => this.quickRestart());
+    I.on('camera', () => this.toggleCam());
+    I.on('respawn', () => this.respawn());
+    this.canvas.addEventListener('pointerdown', () => { this.audio.init(); if (this.state === 'intro') this.restart(true); });
+    I.bindTouch({ left: $('tzLeft'), right: $('tzRight'), gas: $('tzGas'), brake: $('tzBrake') });
+  }
+  _populateTracks() {
+    const sel = this.$('trackSel'); sel.innerHTML = '';
+    const group = (label, items) => { if (!items.length) return; const g = document.createElement('optgroup'); g.label = label; items.forEach(([txt, id]) => g.appendChild(new Option(txt, id))); sel.appendChild(g); };
+    group('Built-in', BUILTIN_TRACKS.map(t => [t.label, t.id]));
+    group('Generated', this.customTracks.filter(t => t.id.startsWith('gen-')).map(t => [t.def.name, t.id]).reverse());
+    group('Imported', this.customTracks.filter(t => !t.id.startsWith('gen-')).map(t => [t.def.name, t.id]).reverse());
+    sel.appendChild(new Option('＋ Generate new track…', '__gen'));
+    sel.value = this.trackId || 'stadium-loop';
+  }
+  findTrack(id) { return BUILTIN_TRACKS.find(t => t.id === id) || this.customTracks.find(t => t.id === id); }
+  exportCode() { return b64enc(JSON.stringify(this.track.def)); }
+  importCode(str) {
+    const s = (str || '').trim(); if (!s) throw new Error('Paste a track code first.');
+    let json;
+    if (s[0] === '{' || s[0] === '[') json = s;
+    else { try { json = b64dec(s.replace(/\s+/g, '')); } catch (e) { throw new Error('That is not a valid Base64 track code.'); } }
+    let obj; try { obj = JSON.parse(json); } catch (e) { throw new Error('Decoded text is not valid JSON.'); }
+    if (Array.isArray(obj)) obj = { name: 'Custom Track', blocks: obj };
+    TrackBuilder.validate(obj);
+    const def = { name: String(obj.name || 'Custom Track').slice(0, 40), blocks: obj.blocks };
+    const id = 'custom-' + hashStr(JSON.stringify(def.blocks));
+    const builtin = BUILTIN_TRACKS.find(t => JSON.stringify(t.def.blocks) === JSON.stringify(def.blocks.map(b => ({ ...b }))));
+    if (builtin) { this.loadTrack(builtin.id, true); return; }
+    this.customTracks = this.customTracks.filter(t => t.id !== id); this.customTracks.push({ id, def });
+    this._capCustom();
+    Store.set('apex.custom', this.customTracks); this.trackId = id; this._populateTracks(); this.loadTrack(id, true);
+  }
+  loadTrack(id, countdown) {
+    let entry = this.findTrack(id) || BUILTIN_TRACKS[0];
+    try { this.track.load(entry.def); }
+    catch (e) { this._msg("Track failed to load: " + e.message, 3); entry = BUILTIN_TRACKS[0]; this.track.load(entry.def); }
+    this.trackId = entry.id; Store.set('apex.lastTrack', this.trackId);
+    this._populateTracks(); this._buildEnvironment(this.track.bounds);
+    this.pb = Store.get('apex.pb.' + this.trackId, null);
+    if (this.pb && !(this.pb.time > 0)) this.pb = null;
+    this.ghost.setPlayback(this.pb && this.pb.ghost);
+    this.medals = this._medalsFor(entry);
+    this._showPbLine();
+    this.restart(countdown);
+  }
+
+  _capCustom() {
+    const gen = this.customTracks.filter(t => t.id.startsWith('gen-')), imp = this.customTracks.filter(t => !t.id.startsWith('gen-'));
+    while (gen.length > 12) gen.shift(); while (imp.length > 8) imp.shift();
+    this.customTracks = [...imp, ...gen];
+  }
+  _medalsFor(entry) {
+    if (entry.author) return medalTimes(entry.author);
+    const key = `apex.author.${entry.id}.${AUTOPILOT_VERSION}.${hashStr(JSON.stringify(this.track.def.blocks))}`;
+    let a = Store.get(key, null);
+    if (a == null) { const r = runAutopilot(this.track); a = r.ok ? r.time : 0; Store.set(key, a); }
+    return a > 0 ? medalTimes(a) : null;
+  }
+  _showPbLine() {
+    const pbT = this.pb && this.pb.time, md = medalFor(pbT, this.medals);
+    const order = ['bronze', 'silver', 'gold', 'author'], nx = this.medals ? order[order.indexOf(md) + 1] : null;
+    this.el.pb.innerHTML = 'PB ' + fmtTime(pbT) + (md ? ` <i class="dot m-${md}" title="${md}"></i>` : '') +
+      (nx ? ` · <span class="m-${nx}">${nx} ${fmtTime(this.medals[nx])}</span>` : '');
+  }
+  openGenerator() {
+    const $ = this.$;
+    if (!$('genSeed').value) $('genSeed').value = randomSeed();
+    $('genErr').textContent = ''; $('genModal').classList.remove('hidden');
+  }
+  _bindGenerator() {
+    const $ = this.$, seg = (id, key, def) => {
+      const box = $(id); box.dataset.value = Store.get(key, def);
+      const sync = () => box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === box.dataset.value));
+      box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; box.dataset.value = b.dataset.v; Store.set(key, b.dataset.v); sync(); });
+      sync();
+    };
+    $('genDiff').innerHTML = Object.entries(GEN_DIFFICULTIES).map(([k, v]) => `<button type="button" data-v="${k}">${v.label}</button>`).join('');
+    $('genLen').innerHTML = Object.entries(GEN_LENGTHS).map(([k, v]) => `<button type="button" data-v="${k}">${v.label}</button>`).join('');
+    seg('genDiff', 'apex.genDiff', 'medium'); seg('genLen', 'apex.genLen', 'medium');
+    $('genDice').addEventListener('click', () => { $('genSeed').value = randomSeed(); });
+    $('genClose').addEventListener('click', () => $('genModal').classList.add('hidden'));
+    $('genGo').addEventListener('click', () => {
+      const seed = ($('genSeed').value || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16) || randomSeed();
+      $('genSeed').value = seed;
+      const diff = $('genDiff').dataset.value, len = $('genLen').dataset.value;
+      $('genErr').textContent = 'Building and test-driving…';
+      setTimeout(() => {
+        try {
+          const g = generateTrack(seed, diff, len), id = `gen-${seed}-${diff}-${len}`;
+          g.def.name = `${seed} · ${GEN_DIFFICULTIES[diff].label} · ${GEN_LENGTHS[len].label}`;
+          this.customTracks = this.customTracks.filter(t => t.id !== id); this.customTracks.push({ id, def: g.def, author: g.author });
+          this._capCustom(); Store.set('apex.custom', this.customTracks);
+          $('genModal').classList.add('hidden'); $('genSeed').value = '';
+          this.trackId = id; this.loadTrack(id, true);
+        } catch (err) { $('genErr').textContent = err.message; }
+      }, 30);
+    });
+  }
+  async _wake(on) {
+    try {
+      if (on && !this.wakeLock && navigator.wakeLock && document.visibilityState === 'visible') { this.wakeLock = await navigator.wakeLock.request('screen'); this.wakeLock.addEventListener('release', () => { this.wakeLock = null; }); }
+      else if (!on && this.wakeLock) { await this.wakeLock.release(); this.wakeLock = null; }
+    } catch (e) { this.wakeLock = null; }
+  }
+
+  /* ---------- race flow ---------- */
+  restart(countdown) {
+    const sp = this.track.spawn(); this.physics.reset(sp.pos, sp.yaw);
+    this.state = countdown ? 'countdown' : 'ready'; this.cd = 3; this.cdShown = 0;
+    this.raceTicks = 0; this.finalTime = null; this.nextCp = 0; this.splits = []; this.lastCp = null;
+    this.ghost.start(); this.track.resetGates(); this.el.finish.classList.add('hidden');
+    this._delta('', null, 0); this._count(''); this.snapCam = true;
+    this._msg(countdown ? '' : (this.touchMode ? 'Press GAS to start' : 'Press W / ↑ to start'));
+  }
+  quickRestart() { if (this.state === 'intro') { this.audio.init(); this.restart(true); return; } this.restart(false); }
+  respawn() {
+    if (this.state !== 'running') { if (this.state === 'finished') this.restart(false); return; }
+    if (!this.lastCp) { this.restart(false); return; }
+    const b = this.lastCp, [x, z] = b.toWorld(0, 1);
+    this.physics.reset(new THREE.Vector3(x, b.by, z), b.ang); this.snapCam = true;
+  }
+  toggleCam() { this.camMode = this.camMode ? 0 : 1; Store.set('apex.cam', this.camMode); this._syncButtons(); }
+  step() {
+    const inp = this.lastInp = this.input.sample(this.touchMode), P = this.physics;
+    switch (this.state) {
+      case 'intro': return;
+      case 'countdown': {
+        this.cd -= DT; const n = Math.ceil(this.cd);
+        if (n > 0 && n !== this.cdShown) { this.cdShown = n; this._count(String(n), false, 1); this.audio.count(); }
+        if (this.cd <= 0) { this.state = 'ready'; this._count('GO!', true, 0.9); this.audio.go(); }
+        return;
+      }
+      case 'ready':
+        if (!inp.throttle) return;
+        this.state = 'running'; this._wake(true); this.raceTicks = 0; this.ghost.start(); this.ghost.record(0, P.pos, P.quat); this._msg('');
+      // falls through: physics runs on the same tick the throttle is pressed
+      case 'running': {
+        P.step(inp, DT); this._physEvents();
+        detectGateCrossings(this.track, P.prevPos, P.pos, (b, f) => this._onGate(b, (this.raceTicks + f) * DT));
+        this.raceTicks++;
+        if (this.state === 'running' && this.raceTicks % GHOST_EVERY === 0) this.ghost.record(this.raceTicks * DT, P.pos, P.quat);
+        return;
+      }
+      case 'finished':
+        P.step({ throttle: false, brake: false, steer: 0 }, DT); this._physEvents(); this.raceTicks++; return;
+    }
+  }
+  _physEvents() {
+    const e = this.physics.events;
+    if (e.boost) this.audio.whoosh();
+    if (e.wall > 7) this.audio.thump(Math.min(1, e.wall / 30));
+    if (e.land > 6) this.audio.thump(Math.min(1, e.land / 25));
+  }
+  _onGate(b, t) {
+    if (this.state !== 'running') return;
+    if (b.type === 'checkpoint') {
+      if (b.cpIndex !== this.nextCp) return;
+      this.splits.push(t); this.nextCp++; this.lastCp = b; this.track.setGatePassed(b, true);
+      const ref = this.pb && this.pb.splits ? this.pb.splits[b.cpIndex] : null;
+      if (ref != null) { const d = t - ref; this._delta(fmtDelta(d), d <= 0 ? 'good' : 'bad', 2.8); this.audio.cp(d <= 0 ? 1 : -1); }
+      else { this._delta(fmtTime(t), 'neutral', 2.8); this.audio.cp(0); }
+    } else if (b.type === 'finish') {
+      if (this.nextCp < this.track.cpCount) { this._msg(`Checkpoint missed! (${this.nextCp}/${this.track.cpCount})`, 1.8); this.audio.tone(200, 0.3, { vol: 0.1 }); return; }
+      this._finish(t);
+    }
+  }
+  _finish(t) {
+    const P = this.physics; this.state = 'finished'; this.finalTime = t; this.ghost.record(t, P.pos, P.quat);
+    const old = this.pb, isPB = !old || t < old.time;
+    const $ = this.$;
+    $('ftTime').textContent = fmtTime(t);
+    if (old) { const d = t - old.time; $('ftDelta').textContent = fmtDelta(d); $('ftDelta').style.color = d <= 0 ? 'var(--good)' : 'var(--bad)'; }
+    else { $('ftDelta').textContent = ''; }
+    $('ftTitle').textContent = isPB ? (old ? 'NEW PERSONAL BEST' : 'FIRST FINISH · PB SET') : 'FINISH';
+    if (isPB) {
+      this.pb = { time: t, splits: this.splits.slice(), ghost: this.ghost.frames.slice(), date: Date.now() };
+      if (!Store.set('apex.pb.' + this.trackId, this.pb)) this._msg('Could not save PB (storage full)', 2.5);
+      this.ghost.setPlayback(this.pb.ghost);
+    }
+    $('ftPb').textContent = 'Personal best ' + fmtTime(this.pb.time) + (this.touchMode ? '' : ' · press R to retry');
+    const md = medalFor(t, this.medals), fm = $('ftMedal');
+    if (this.medals) {
+      const order = ['bronze', 'silver', 'gold', 'author'], nextM = order[order.indexOf(md) + 1];
+      fm.innerHTML = (md ? `<b class="m-${md}">${md.toUpperCase()} MEDAL</b>` : '<b>NO MEDAL</b>') + (nextM ? ` · ${nextM} ${fmtTime(this.medals[nextM])}` : '');
+    } else fm.textContent = '';
+    this._showPbLine();
+    this._delta(old ? fmtDelta(t - old.time) : fmtTime(t), old ? (t <= old.time ? 'good' : 'bad') : 'neutral', 4);
+    this.el.finish.classList.remove('hidden'); this.audio.fanfare(isPB);
+  }
+
+  /* ---------- HUD helpers ---------- */
+  _set(el, txt) { if (el._t !== txt) { el._t = txt; el.textContent = txt; } }
+  _msg(text, dur = 0) { this.el.msg.textContent = text; this.msgT = dur; }
+  _count(text, go = false, dur = 0) { this.el.count.textContent = text; this.el.count.classList.toggle('go', go); this.countT = dur; }
+  _delta(text, cls, dur) { const d = this.el.delta; d.textContent = text; d.className = cls ? 'show ' + cls : ''; this.deltaT = dur; }
+  _resize() { this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); }
+
+  /* ---------- loop ---------- */
+  frame(now) {
+    requestAnimationFrame(this.frame);
+    let dt = (now - this.last) / 1000; this.last = now; if (dt > 0.25) dt = 0.25; if (dt < 0) dt = 0;
+    this.acc += dt; let n = 0;
+    while (this.acc >= DT && n < 10) { this.step(); this.acc -= DT; n++; }
+    if (n >= 10) this.acc = 0;
+    this.render(dt, this.acc / DT);
+  }
+  render(dt, alpha) {
+    const P = this.physics, T = this.tuning, active = this.state === 'running' || this.state === 'finished';
+    if (!active) alpha = 0;
+    _pos.lerpVectors(P.prevPos, P.pos, alpha); _quat.slerpQuaternions(P.prevQuat, P.quat, alpha);
+    const car = this.car; car.root.position.copy(_pos); car.root.quaternion.copy(_quat);
+    for (const w of car.wheels) { w.mesh.rotation.x = P.wheelSpin; if (w.front) w.pivot.rotation.y = -P.steerS * 0.42; }
+    car.brakeMat.emissiveIntensity = P.braking ? 2.6 : 0.22;
+    const g = this.track.query(_pos.x, _pos.z, _pos.y + 0.3, 0.3);
+    if (g) {
+      const hgt = Math.max(0, _pos.y - g.h);
+      _fwd.set(0, 0, 1).applyQuaternion(_quat); _fwd.addScaledVector(g.n, -_fwd.dot(g.n)).normalize(); _l.crossVectors(g.n, _fwd).normalize();
+      _m.makeBasis(_l, g.n, _fwd); this.shadow.quaternion.setFromRotationMatrix(_m);
+      this.shadow.position.set(_pos.x, g.h + 0.04, _pos.z); const sc = 1 + hgt * 0.05; this.shadow.scale.set(sc, 1, sc);
+      this.shadow.material.opacity = 0.6 * clamp(1 - hgt / 12, 0.12, 1); this.shadow.visible = true;
+    } else this.shadow.visible = false;
+    // ghost
+    const gc = this.ghostCar.root;
+    if (this.ghostOn && this.ghost.playback && this.state !== 'intro') {
+      const gt = active ? (this.raceTicks + alpha) * DT : 0;
+      if (this.ghost.sample(gt, _gp, _gq)) { gc.visible = true; gc.position.copy(_gp); gc.quaternion.copy(_gq); } else gc.visible = false;
+    } else gc.visible = false;
+    this._camera(dt);
+    this.A.T.boost.offset.y = (this.A.T.boost.offset.y - dt * 1.6) % 1;
+    // HUD
+    const raceT = this.state === 'running' ? (this.raceTicks + alpha) * DT : this.state === 'finished' ? this.finalTime : 0;
+    this._set(this.el.timer, fmtTime(raceT));
+    this._set(this.el.cp, `CP ${this.nextCp}/${this.track.cpCount}`);
+    this._set(this.el.spd, String(Math.round(P.vel.length() * 3.6)));
+    this.el.boost.style.width = (Math.min(1, P.boostT / 1.1) * 100).toFixed(0) + '%';
+    if (this.deltaT > 0) { this.deltaT -= dt; if (this.deltaT <= 0) this.el.delta.classList.remove('show'); }
+    if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) this.el.msg.textContent = ''; }
+    if (this.countT > 0 && this.state !== 'countdown') { this.countT -= dt; if (this.countT <= 0) this._count(''); }
+    this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
+    this.renderer.render(this.scene, this.camera);
+  }
+  _camera(dt) {
+    const P = this.physics, T = this.tuning, cam = this.camera, close = this.camMode === 0;
+    const spN = clamp(P.vel.length() / T.maxSpeed, 0, 1.4);
+    const dist = (close ? 6.4 : 10.5) + spN * 1.2, height = close ? 2.3 : 4.1;
+    _fwd.set(0, 0, 1).applyQuaternion(_quat); _fwd.y = 0;
+    if (_fwd.lengthSq() < 1e-4) _fwd.set(Math.sin(P.yaw), 0, Math.cos(P.yaw)); _fwd.normalize();
+    const hs = Math.hypot(P.vel.x, P.vel.z);
+    if (hs > 8 && P.vf > 0) { _vd.set(P.vel.x, 0, P.vel.z).normalize(); _fwd.lerp(_vd, 0.35).normalize(); }
+    if (this.snapCam) this.camFwd.copy(_fwd); else this.camFwd.lerp(_fwd, 1 - Math.exp(-5 * dt)).normalize();
+    _off.copy(this.camFwd).multiplyScalar(-dist);
+    if (this.snapCam) { this.camOffset.copy(_off); this.camY = _pos.y + height; }
+    else { this.camOffset.lerp(_off, 1 - Math.exp(-12 * dt)); this.camY = lerp(this.camY, _pos.y + height, 1 - Math.exp(-8 * dt)); }
+    this.camY = Math.max(this.camY, _pos.y + 0.9);
+    cam.position.set(_pos.x + this.camOffset.x, this.camY, _pos.z + this.camOffset.z);
+    _tgt.set(_pos.x + this.camFwd.x * 3, _pos.y + 1.0, _pos.z + this.camFwd.z * 3);
+    cam.up.set(0, 1, 0); cam.lookAt(_tgt);
+    const rollT = clamp(P.vl * 0.007, -0.1, 0.1);
+    this.camRoll = this.snapCam ? rollT : lerp(this.camRoll, rollT, 1 - Math.exp(-4 * dt));
+    cam.rotateZ(this.camRoll);
+    const fovT = 65 + 23 * clamp(spN, 0, 1) + 7 * Math.min(1, P.boostT);
+    this.fov = this.snapCam ? fovT : lerp(this.fov, fovT, 1 - Math.exp(-4 * dt));
+    if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
+    this.sky.position.copy(cam.position);
+    this.snapCam = false;
+  }
+}
+

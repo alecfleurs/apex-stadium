@@ -1,0 +1,83 @@
+import * as THREE from 'three';
+import { mulberry32 } from './constants.js';
+
+/* ===================== Procedural assets ===================== */
+export function createAssets(renderer) {
+  const aniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 1;
+  const tex = (w, h, draw, rep = true) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso;
+    if (rep) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  };
+  const rnd = mulberry32(1337);
+  const T = {};
+  T.asphalt = tex(512, 512, (g, w, h) => {
+    g.fillStyle = '#464a51'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 16000; i++) { const v = rnd(); g.fillStyle = v < .5 ? `rgba(255,255,255,${0.02 + rnd() * 0.05})` : `rgba(0,0,0,${0.03 + rnd() * 0.09})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2, 1 + rnd() * 2); }
+    g.fillStyle = 'rgba(255,255,255,.92)'; g.fillRect(w * 0.115, 0, 6, h); g.fillRect(w * 0.885 - 6, 0, 6, h);
+    g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(0, 0, w, 3);
+  });
+  T.curb = tex(64, 128, (g, w, h) => {
+    g.fillStyle = '#e0262b'; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#f4f4f4'; g.fillRect(0, h / 2, w, h / 2);
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, 0, w, 2); g.fillRect(0, h / 2, w, 2);
+  });
+  T.wall = tex(256, 64, (g, w, h) => {
+    g.fillStyle = '#f3f5f8'; g.fillRect(0, 0, w, h); g.fillStyle = '#1e6fe0'; g.fillRect(0, 24, w, 22);
+    g.fillStyle = '#3b4250'; g.fillRect(0, 0, w, 5); g.fillStyle = 'rgba(255,255,255,.85)';
+    for (let x = 10; x < w; x += 64) { g.beginPath(); g.moveTo(x, 28); g.lineTo(x + 14, 35); g.lineTo(x, 42); g.lineTo(x + 6, 35); g.fill(); }
+  });
+  T.boost = tex(256, 256, (g, w, h) => {
+    g.fillStyle = 'rgba(255,110,0,0.32)'; g.fillRect(0, 0, w, h);
+    g.lineWidth = 26; g.lineJoin = 'miter'; g.strokeStyle = '#ffd21a'; g.shadowColor = '#ff7a00'; g.shadowBlur = 18;
+    for (const y of [40, 168]) { g.beginPath(); g.moveTo(w * 0.14, y + 64); g.lineTo(w * 0.5, y); g.lineTo(w * 0.86, y + 64); g.stroke(); }
+  });
+  T.checker = tex(256, 64, (g, w, h) => {
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#111' : '#fafafa'; g.fillRect(i * 32, j * 32, 32, 32); }
+  });
+  T.grass = tex(256, 256, (g, w, h) => {
+    g.fillStyle = '#5c9b3a'; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#66a743'; g.fillRect(0, h / 2, w, h / 2);
+    for (let i = 0; i < 5000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,160,.05)' : 'rgba(0,40,0,.07)'; g.fillRect(rnd() * w, rnd() * h, 1.5, 1.5); }
+  });
+  T.tread = tex(64, 16, (g, w, h) => { g.fillStyle = '#16171a'; g.fillRect(0, 0, w, h); g.fillStyle = '#34363b'; for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3, h); });
+  T.rim = tex(128, 128, (g, w, h) => {
+    g.fillStyle = '#141517'; g.beginPath(); g.arc(64, 64, 64, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#c3cad2'; g.beginPath(); g.arc(64, 64, 42, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#3a3f47'; g.lineWidth = 9; for (let i = 0; i < 5; i++) { const a = i * Math.PI * 2 / 5; g.beginPath(); g.moveTo(64, 64); g.lineTo(64 + Math.cos(a) * 40, 64 + Math.sin(a) * 40); g.stroke(); }
+    g.fillStyle = '#e3141f'; g.beginPath(); g.arc(64, 64, 10, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#ffcf1a'; g.lineWidth = 3; g.beginPath(); g.arc(64, 64, 43, 0, Math.PI * 2); g.stroke();
+  }, false);
+  T.blob = tex(128, 256, (g, w, h) => {
+    g.save(); g.translate(w / 2, h / 2); g.scale(1, 2);
+    const gr = g.createRadialGradient(0, 0, 4, 0, 0, 62); gr.addColorStop(0, 'rgba(0,0,0,.85)'); gr.addColorStop(0.55, 'rgba(0,0,0,.5)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 63, 0, Math.PI * 2); g.fill(); g.restore();
+  }, false);
+  T.board = tex(512, 64, (g, w, h) => {
+    const cols = ['#1e6fe0', '#e3141f', '#111827', '#16c1d8'];
+    for (let i = 0; i < 4; i++) { g.fillStyle = cols[i]; g.fillRect(i * 128, 0, 128, h); g.fillStyle = '#fff'; g.font = 'italic 900 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(['APEX', 'STADIUM', 'TIME', 'ATTACK'][i], i * 128 + 64, 34); }
+  });
+  T.seats = tex(128, 64, (g, w, h) => { g.fillStyle = '#4867c2'; g.fillRect(0, 0, w, h); g.fillStyle = '#3a55a8'; for (let y = 0; y < h; y += 8) g.fillRect(0, y, w, 3); g.fillStyle = 'rgba(255,255,255,.25)'; for (let i = 0; i < 60; i++) g.fillRect(rnd() * w, Math.floor(rnd() * 8) * 8 + 4, 3, 3); });
+  const po = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
+  const M = {
+    road: new THREE.MeshLambertMaterial({ map: T.asphalt, side: THREE.DoubleSide }),
+    curb: new THREE.MeshLambertMaterial({ map: T.curb, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+    wall: new THREE.MeshLambertMaterial({ map: T.wall, side: THREE.DoubleSide }),
+    conc: new THREE.MeshLambertMaterial({ color: 0xaab3be, side: THREE.DoubleSide }),
+    boost: new THREE.MeshBasicMaterial({ map: T.boost, transparent: true, depthWrite: false, ...po }),
+    checker: new THREE.MeshBasicMaterial({ map: T.checker, ...po }),
+    line: new THREE.MeshBasicMaterial({ color: 0xffffff, ...po }),
+    cpLine: new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.6, depthWrite: false, ...po }),
+    grass: new THREE.MeshLambertMaterial({ map: T.grass })
+  };
+  return { T, M };
+}
+
+export function labelTexture(text, bg, fg, checker) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 128; const g = c.getContext('2d');
+  if (checker) { for (let i = 0; i < 32; i++) for (let j = 0; j < 4; j++) { g.fillStyle = (i + j) % 2 ? '#111' : '#f5f5f5'; g.fillRect(i * 32, j * 32, 32, 32); } g.fillStyle = 'rgba(0,0,0,.85)'; g.fillRect(300, 18, 424, 92); }
+  else { g.fillStyle = bg; g.fillRect(0, 0, 1024, 128); g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(0, 0, 1024, 8); g.fillRect(0, 120, 1024, 8); }
+  g.fillStyle = fg; g.font = 'italic 900 76px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 512, 68);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
