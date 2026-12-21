@@ -25,7 +25,6 @@
     <button class="btn" id="btnMute" title="Mute"></button>
     <button class="btn" id="btnTune" title="Settings and tuning"></button>
   </div>
-  <select id="trackSel" class="sel" aria-label="Track"></select>
 </div>
 
 <div id="tc" class="hud">
@@ -34,7 +33,7 @@
   <div id="sub"><div id="cpInfo">CP 0/0</div><div id="pbInfo">PB --:--.---</div></div>
 </div>
 
-<div id="speedo" class="hud"><div id="spd">0</div><small>KM/H</small><div id="boostbar"><i id="boostFill"></i></div></div>
+<div id="speedo" class="hud"><canvas id="gauge" width="256" height="256"></canvas></div>
 <div id="center" class="hud"><div id="count"></div><div id="msg"></div></div>
 <div id="help" class="hud">W/↑ gas · S/↓ brake · A D steer · brake+steer = drift · R restart · Enter respawn at CP · C camera</div>
 
@@ -49,7 +48,9 @@
 </div>
 
 <div id="drawer">
-  <div class="dh"><b>Settings</b><button class="pill" id="tuneReset">Defaults</button><button class="btn" id="tuneClose" title="Close">✕</button></div>
+  <div class="dh"><b>Settings</b><button class="btn" id="tuneClose" title="Close">✕</button></div>
+  <label class="flabel">Track</label>
+  <div class="trackrow"><select id="trackSel" class="sel" aria-label="Track"></select><button class="pill acc" id="btnGen">Generate…</button></div>
   <div class="dgrid">
     <button class="dbtn" id="btnCam"><i></i><span>Camera <small>(C)</small></span></button>
     <button class="dbtn" id="btnTouch"><i></i><span>Touch controls</span></button>
@@ -57,7 +58,7 @@
     <button class="dbtn" id="btnShadows"><i></i><span>Shadows</span></button>
     <button class="dbtn" id="btnFx"><i></i><span>Effects</span></button>
   </div>
-  <div class="dh"><b>Car tuning</b></div>
+  <div class="dh"><b>Car tuning</b><button class="pill" id="tuneReset">Defaults</button></div>
   <div id="tuneList"></div>
   <p class="note">Changes apply instantly and are saved on this device. Personal bests are stored per track regardless of tuning. Medal times come from a cautious robot driver on default tuning.</p>
   <p class="note" id="appVersion"></p>

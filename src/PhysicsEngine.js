@@ -13,7 +13,7 @@ export class PhysicsEngine {
     this.yaw = 0; this.wheelSpin = 0; this.events = { boost: false, wall: 0, land: 0 };
     this._clearDyn();
   }
-  _clearDyn() { this.path = null; this.boostMul = 1; this.onDirt = false; this.steerS = 0; this.drifting = false; this.driftT = 0; this.boostT = 0; this.onBoost = false; this.airPitch = 0; this.vf = 0; this.vl = 0; this.slip = 0; this.braking = false; this.grounded = true; this.groundBlock = null; }
+  _clearDyn() { this.onWater = false; this.path = null; this.boostMul = 1; this.onDirt = false; this.steerS = 0; this.drifting = false; this.driftT = 0; this.boostT = 0; this.onBoost = false; this.airPitch = 0; this.vf = 0; this.vl = 0; this.slip = 0; this.braking = false; this.grounded = true; this.groundBlock = null; }
   reset(pos, yaw) {
     this._clearDyn(); this.pos.copy(pos); this.vel.set(0, 0, 0); this.yaw = yaw;
     const g = this.track.query(pos.x, pos.z, pos.y + 0.5, 1.5);
@@ -43,7 +43,8 @@ export class PhysicsEngine {
     this.wheelSpin = (this.wheelSpin + this.vf / 0.37 * dt) % (Math.PI * 2);
   }
   _driveGround(th, br, dt) {
-    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt', water = !grass && this.groundBlock.surface === 'water';
+    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt', water = !grass && this.groundBlock.surface === 'water' && this.groundBlock.inPuddle(...this.groundBlock.toLocal(this.pos.x, this.pos.z));
+    this.onWater = water;
     this.onDirt = dirt;
     _f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); _f.addScaledVector(n, -_f.dot(n)).normalize();
     _r.crossVectors(_f, n).normalize();

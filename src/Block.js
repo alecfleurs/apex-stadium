@@ -31,6 +31,13 @@ export class Block {
       this.len = CELL + LOOP_LC + CELL; this.shift = this.side * CELL;
     } else this.len = CELL;
     this.minH = this.type === 'ramp_down' ? -LEVEL : 0;
+    // water blocks hold an elliptical puddle on one side of the road (alternating), so it can be driven around
+    if (this.surface === 'water') this.puddle = { o: (idx % 2 ? 1 : -1) * 3.2, a: 4.2, b: 7.5 };
+  }
+  inPuddle(lx, lz) {
+    const p = this.puddle; if (!p) return false;
+    const fr = this.frame(lx, lz), u = (fr[1] - p.o) / p.a, v = (fr[2] - 0.5) * this.len / p.b;
+    return u * u + v * v <= 1;
   }
   toLocal(x, z) { const dx = x - this.cx, dz = z - this.cz; return [dx * this.c - dz * this.s, dx * this.s + dz * this.c]; }
   toWorld(lx, lz) { return [this.cx + lx * this.c + lz * this.s, this.cz - lx * this.s + lz * this.c]; }

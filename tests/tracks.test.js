@@ -56,7 +56,19 @@ describe('surfaces and traps', () => {
   it('water puddles slow the car down', () => {
     const top = prog => { const tr = load(compileTokens('t', prog)), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }); P.reset(new THREE.Vector3(0, 0, 0), 0);
       for (let i = 0; i < 150; i++) P.step({ throttle: true, brake: false, steer: 0 }, DT); return P.vel.length(); };
-    expect(top('ST Sw Sw Sw Sw Sw Sw Sw Sw F')).toBeLessThan(top('ST S S S S S S S S F') * 0.8);
+    // puddles alternate sides; a car steering the centre line still crosses their inner halves
+    const wet = top('ST Sw Sw Sw Sw Sw Sw Sw Sw F'), dry = top('ST S S S S S S S S F');
+    expect(wet).toBeLessThan(dry * 0.97);
+  });
+  it('driving around a puddle keeps full speed', () => {
+    // in 'ST Sw S Sw S Sw S F' every puddle sits on odd block indices, i.e. the right-hand side (off +3.2)
+    const run = prog => { const tr = load(compileTokens('t', prog)), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }); let wet = false;
+      P.reset(new THREE.Vector3(3.5, 0, 0), 0); // left lane (local x +3.5 = offset -3.5)
+      for (let i = 0; i < 150; i++) { P.step({ throttle: true, brake: false, steer: 0 }, DT); if (P.onWater) wet = true; }
+      return { v: P.vel.length(), wet }; };
+    const around = run('ST Sw S Sw S Sw S F'), dry = run('ST S S S S S S F');
+    expect(around.wet).toBe(false);
+    expect(Math.abs(around.v - dry.v)).toBeLessThan(0.01);
   });
   it('a missed rooftop jump drops below the trap height', () => {
     const tr = load(compileTokens('t', 'ST U G G G v S S F', { theme: 'rooftop' })), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING });

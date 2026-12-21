@@ -72,9 +72,24 @@ export class GameController {
     Object.assign(d.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 10, far: 420 }); d.shadow.camera.updateProjectionMatrix();
     d.shadow.bias = -0.0004; d.shadow.normalBias = 0.04;
     const sky = new THREE.Mesh(new THREE.SphereGeometry(2200, 32, 16), new THREE.ShaderMaterial({
-      uniforms: { top: { value: hexVec(SKY.top) }, hor: { value: hexVec(SKY.horizon) }, bot: { value: hexVec(SKY.bottom) }, sun: { value: SUN_DIR } },
+      uniforms: { top: { value: hexVec(SKY.top) }, hor: { value: hexVec(SKY.horizon) }, bot: { value: hexVec(SKY.bottom) }, sun: { value: SUN_DIR }, time: { value: 0 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform vec3 top,hor,bot,sun; varying vec3 vD; void main(){ vec3 d=normalize(vD); float h=d.y; vec3 c = h>0.0 ? mix(hor, top, pow(clamp(h,0.0,1.0),0.55)) : mix(hor, bot, clamp(-h*4.0,0.0,1.0)); float s=max(dot(d,sun),0.0); c += vec3(1.0,0.96,0.85)*(pow(s,900.0)*1.4 + pow(s,14.0)*0.16); gl_FragColor = vec4(c,1.0); }',
+      fragmentShader: `uniform vec3 top, hor, bot, sun; uniform float time; varying vec3 vD;
+        float hh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float nz(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hh(i), hh(i + vec2(1.0, 0.0)), f.x), mix(hh(i + vec2(0.0, 1.0)), hh(i + vec2(1.0, 1.0)), f.x), f.y); }
+        float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * nz(p); p *= 2.03; a *= 0.5; } return v; }
+        void main() {
+          vec3 d = normalize(vD); float h = d.y;
+          vec3 c = h > 0.0 ? mix(hor, top, pow(clamp(h, 0.0, 1.0), 0.55)) : mix(hor, bot, clamp(-h * 4.0, 0.0, 1.0));
+          if (h > 0.0) { // drifting cumulus layer, thinning toward the horizon
+            vec2 uv = d.xz / (h + 0.12) * 0.9 + vec2(time * 0.004, time * 0.002);
+            float cl = smoothstep(0.5, 0.78, fbm(uv * 1.3)) * smoothstep(0.0, 0.2, h);
+            vec3 cc = mix(vec3(1.0, 1.0, 0.99), vec3(0.74, 0.79, 0.86), smoothstep(0.55, 0.95, fbm(uv * 1.3 + vec2(0.7, 0.4))));
+            c = mix(c, cc, cl * 0.9);
+          }
+          float s = max(dot(d, sun), 0.0); c += vec3(1.0, 0.96, 0.85) * (pow(s, 900.0) * 1.4 + pow(s, 14.0) * 0.16);
+          gl_FragColor = vec4(c, 1.0);
+        }`,
       side: THREE.BackSide, depthWrite: false, fog: false
     }));
     sky.frustumCulled = false; sky.renderOrder = -10; s.add(sky); this.sky = sky;
@@ -89,18 +104,34 @@ export class GameController {
     this.A.T.street.repeat.set(7000 / 40, 7000 / 40);
     const rnd = mulberry32(99), n = 170;
     const bg = new THREE.BoxGeometry(1, 1, 1); bg.translate(0, 0.5, 0);
-    const im = new THREE.InstancedMesh(bg, new THREE.MeshLambertMaterial({ color: 0x9fb4c9 }), n), m4 = new THREE.Matrix4();
+    const im = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2, envMapIntensity: 0.8 }), n), m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const tints = [0x9fb4c9, 0x8aa0b8, 0xb7c3cf, 0x7f93a8, 0xc9d3dc, 0x93a9a6];
     for (let i = 0; i < n; i++) {
-      const a = rnd() * Math.PI * 2, rad = 720 + rnd() * 480, w = 25 + rnd() * 50, h = 30 + Math.pow(rnd(), 2) * 230;
+      const a = rnd() * Math.PI * 2, rad = 620 + rnd() * 560, w = 22 + rnd() * 50, h = 30 + Math.pow(rnd(), 2) * 260;
       m4.compose(new THREE.Vector3(Math.cos(a) * rad, GROUND_Y, Math.sin(a) * rad), new THREE.Quaternion().setFromAxisAngle(UP, rnd() * 3), new THREE.Vector3(w, h, 20 + rnd() * 50));
-      im.setMatrixAt(i, m4);
+      im.setMatrixAt(i, m4); im.setColorAt(i, col.setHex(tints[i % tints.length]).multiplyScalar(0.9 + rnd() * 0.2));
     }
     s.add(im);
+    // two hazy hill ranges on the horizon (unfogged, pre-blended toward the sky so they read as distant)
+    const hills = (radius, amp, base, color, haze, seed) => {
+      const N = 220, pos = [], idx = [], hz = new THREE.Color(SKY.horizon), c = new THREE.Color(color).lerp(hz, haze), r2 = mulberry32(seed);
+      const ph = [r2() * 6, r2() * 6, r2() * 6];
+      for (let i = 0; i <= N; i++) {
+        const a = i / N * Math.PI * 2, y = base + amp * (0.55 + 0.25 * Math.sin(a * 3 + ph[0]) + 0.15 * Math.sin(a * 7 + ph[1]) + 0.08 * Math.sin(a * 17 + ph[2]) + 0.04 * Math.sin(a * 41));
+        pos.push(Math.cos(a) * radius, Math.max(0, y), Math.sin(a) * radius, Math.cos(a) * radius, -60, Math.sin(a) * radius);
+        if (i < N) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, fog: false, side: THREE.DoubleSide })); m.renderOrder = -5; m.frustumCulled = false; s.add(m);
+    };
+    hills(1950, 210, 20, 0x6d8cab, 0.62, 5);
+    hills(1500, 120, 0, 0x4f7461, 0.45, 9);
     this.standMats = {
       seats: new THREE.MeshLambertMaterial({ map: this.A.T.seats }), conc: new THREE.MeshLambertMaterial({ color: 0x8e99a6 }),
       roof: new THREE.MeshLambertMaterial({ color: 0xe4eaf1 }), pole: new THREE.MeshLambertMaterial({ color: 0x6b7480 }),
       lamp: new THREE.MeshBasicMaterial({ color: 0xfffbe6 })
     };
+    this.treeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, envMapIntensity: 0.3 });
   }
   _buildEnvironment(bd) {
     if (this.env) { this.scene.remove(this.env); this.env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.userData.ownMat) { o.material.map.dispose(); o.material.dispose(); } else if (o.material && !Array.isArray(o.material) && o.material.userData.own) o.material.dispose(); }); }
@@ -118,6 +149,19 @@ export class GameController {
       s.position.set(x, GROUND_Y, z); s.rotation.y = ry; g.add(s);
     };
     stand(x1 - x0, cx, z1, 0); stand(x1 - x0, cx, z0, Math.PI); stand(z1 - z0, x1, cz, Math.PI / 2); stand(z1 - z0, x0, cz, -Math.PI / 2);
+    // tree belt outside the stands: instanced low-poly crowns and trunks
+    const rnd = mulberry32(31), nT = 320, crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), this.treeMat, nT), trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.5, 1, 5), SM.pole, nT);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tc = new THREE.Color(), greens = [0x3f7d3a, 0x4d8f3f, 0x2f6b35, 0x5a9a48, 0x6b8f3a];
+    for (let i = 0; i < nT; i++) {
+      let x, z; const side = i % 4, d = 70 + Math.pow(rnd(), 0.7) * 260, t = rnd();
+      if (side === 0) { x = lerp(x0 - d, x1 + d, t); z = z1 + 30 + d; } else if (side === 1) { x = lerp(x0 - d, x1 + d, t); z = z0 - 30 - d; }
+      else if (side === 2) { z = lerp(z0, z1, t); x = x1 + 30 + d; } else { z = lerp(z0, z1, t); x = x0 - 30 - d; }
+      const hgt = 7 + rnd() * 9, rad = 2.6 + rnd() * 2.2;
+      m4.compose(new THREE.Vector3(x, GROUND_Y + hgt * 0.62, z), q.setFromAxisAngle(UP, rnd() * 6), new THREE.Vector3(rad, hgt * 0.5, rad)); crowns.setMatrixAt(i, m4);
+      crowns.setColorAt(i, tc.setHex(greens[i % greens.length]).multiplyScalar(0.85 + rnd() * 0.3));
+      m4.compose(new THREE.Vector3(x, GROUND_Y + hgt * 0.2, z), q.identity(), new THREE.Vector3(1, hgt * 0.4, 1)); trunks.setMatrixAt(i, m4);
+    }
+    crowns.castShadow = true; g.add(crowns, trunks);
     for (const [x, z] of [[x0 - 8, z0 - 8], [x1 + 8, z0 - 8], [x0 - 8, z1 + 8], [x1 + 8, z1 + 8]]) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 44, 8), SM.pole); pole.position.set(x, 22, z); g.add(pole);
       const head = new THREE.Mesh(new THREE.BoxGeometry(9, 4.5, 0.8), SM.lamp); head.position.set(x, 45, z); head.lookAt(cx, 0, cz); g.add(head);
@@ -159,7 +203,7 @@ export class GameController {
   /* ---------- UI ---------- */
   _ui() {
     const $ = id => document.getElementById(id); this.$ = $;
-    this.el = { timer: $('timer'), delta: $('delta'), cp: $('cpInfo'), pb: $('pbInfo'), spd: $('spd'), boost: $('boostFill'), count: $('count'), msg: $('msg'), finish: $('finish') };
+    this.el = { timer: $('timer'), delta: $('delta'), cp: $('cpInfo'), pb: $('pbInfo'), gauge: $('gauge'), count: $('count'), msg: $('msg'), finish: $('finish') };
     $('btnRestart').innerHTML = ICON.restart; $('tbRestart').innerHTML = ICON.restart; $('btnGhost').innerHTML = ICON.ghost;
     $('btnTune').innerHTML = ICON.tune; $('btnShadows').querySelector('i').innerHTML = ICON.shadow; $('btnFx').querySelector('i').innerHTML = ICON.fx; $('btnCode').querySelector('i').innerHTML = ICON.code; $('btnCam').querySelector('i').innerHTML = ICON.cam; $('btnTouch').querySelector('i').innerHTML = ICON.touch;
     this._syncButtons();
@@ -217,8 +261,15 @@ export class GameController {
         $('codeModal').classList.add('hidden'); $('codeErr').textContent = '';
       } catch (e) { $('codeErr').textContent = e.message; }
     });
+    click('btnGen', () => { $('drawer').classList.remove('open'); this.openGenerator(); });
+    // while racing the toolbar is tucked against the left edge: the first tap only slides it out
+    const tl = $('tl');
+    tl.addEventListener('click', e => {
+      if (!document.body.classList.contains('racing') || tl.classList.contains('peek')) { this._peek(); return; }
+      e.stopPropagation(); e.preventDefault(); this._peek();
+    }, true);
     $('trackSel').addEventListener('change', e => {
-      this.audio.init(); const v = e.target.value; e.target.blur();
+      this.audio.init(); const v = e.target.value; e.target.blur(); $('drawer').classList.remove('open');
       if (v === '__gen') { e.target.value = this.trackId; this.openGenerator(); return; }
       this.loadTrack(v, true);
     });
@@ -379,6 +430,10 @@ export class GameController {
     this.trackId = id; this.loadTrack(id, true);
     this._msg(`Rival ghost loaded: ${fmtTime(g.time)}`, 2.5);
   }
+  _peek() {
+    const tl = this.$('tl'); tl.classList.add('peek'); clearTimeout(this._peekT);
+    this._peekT = setTimeout(() => tl.classList.remove('peek'), 4000);
+  }
   async _wake(on) {
     try {
       if (on && !this.wakeLock && navigator.wakeLock && document.visibilityState === 'visible') { this.wakeLock = await navigator.wakeLock.request('screen'); this.wakeLock.addEventListener('release', () => { this.wakeLock = null; }); }
@@ -396,7 +451,7 @@ export class GameController {
     if (this.state !== 'replay') this.$('replayBar').classList.add('hidden');
     this.ghost.start(); this.track.resetGates(); this.el.finish.classList.add('hidden');
     this._delta('', null, 0); this._count(''); this.snapCam = true; this.cpSpeed = 0; this.fx.clear(); this.trapT = 0;
-    this._msg(countdown ? '' : (this.touchMode ? 'Press GAS to start' : 'Press W / ↑ to start'));
+    this._msg(countdown ? this.track.def.name : (this.touchMode ? 'Press GAS to start' : 'Press W / ↑ to start'));
   }
   quickRestart() { if (this.state === 'intro') { this.audio.init(); this.restart(true); return; } this.restart(false); }
   respawn() {
@@ -595,7 +650,7 @@ export class GameController {
       const wp = _cp.set(w ? -0.92 : 0.92, 0.05, -1.35).applyQuaternion(_quat).add(_pos);
       fx.skid(w, wp, up, side, skidding || (P.path && P.slip > 6));
       if (!onRoad) continue;
-      if (P.groundBlock && P.groundBlock.surface === 'water' && speed > 3) { const n = this._rate('w' + w, 18 + speed * 1.5, dt); if (n) fx.emit('spray', wp.x, wp.y, wp.z, n, -P.vel.x * 0.1 + side.x * (w ? -3 : 3), 0, -P.vel.z * 0.1 + side.z * (w ? -3 : 3)); }
+      if (P.onWater && speed > 3) { const n = this._rate('w' + w, 18 + speed * 1.5, dt); if (n) fx.emit('spray', wp.x, wp.y, wp.z, n, -P.vel.x * 0.1 + side.x * (w ? -3 : 3), 0, -P.vel.z * 0.1 + side.z * (w ? -3 : 3)); }
       else if (P.onDirt && speed > 4) { const n = this._rate('d' + w, 10 + speed * 1.2, dt); if (n) fx.emit('dust', wp.x, wp.y, wp.z, n, -P.vel.x * 0.15, 0, -P.vel.z * 0.15); }
       else if (!P.groundBlock && speed > 5 && this.track.theme.ground === 'grass') { const n = this._rate('g' + w, 6 + speed * 0.8, dt); if (n) fx.emit('grass', wp.x, wp.y, wp.z, n); }
       if (skidding) { const n = this._rate('s' + w, 14 + P.slip * 3, dt); if (n) fx.emit('smoke', wp.x, wp.y + 0.1, wp.z, n); }
@@ -607,6 +662,34 @@ export class GameController {
   }
 
   /* ---------- HUD helpers ---------- */
+  // Analogue dial (0-400 km/h, 270° sweep) with needle, speed arc, boost ring and the digital readout inside.
+  _gauge(kmh, boost, turbo) {
+    const v = Math.round(kmh), b = Math.round(boost * 40);
+    if (v === this._gv && b === this._gb) return; this._gv = v; this._gb = b;
+    const c = this.el.gauge, g = c.getContext('2d'), W = c.width, R = W / 2, max = 400, a0 = Math.PI * 0.75, sweep = Math.PI * 1.5;
+    const ang = k => a0 + sweep * Math.min(1, k / max);
+    g.clearRect(0, 0, W, W); g.save(); g.translate(R, R);
+    g.beginPath(); g.arc(0, 0, R - 6, 0, Math.PI * 2); g.fillStyle = 'rgba(8,13,24,.42)'; g.fill();
+    g.lineCap = 'round';
+    g.beginPath(); g.arc(0, 0, R - 22, a0, a0 + sweep); g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 10; g.stroke();
+    const grd = g.createLinearGradient(-R, 0, R, 0); grd.addColorStop(0, '#29d3ff'); grd.addColorStop(0.7, '#7cf0ff'); grd.addColorStop(1, '#ff4d6d');
+    if (kmh > 1) { g.beginPath(); g.arc(0, 0, R - 22, a0, ang(kmh)); g.strokeStyle = grd; g.lineWidth = 10; g.stroke(); }
+    if (boost > 0) { g.beginPath(); g.arc(0, 0, R - 9, a0, a0 + sweep * boost); g.strokeStyle = turbo ? '#ff4fd8' : '#ffb21a'; g.lineWidth = 5; g.stroke(); }
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '700 22px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let k = 0; k <= max; k += 20) {
+      const a = ang(k), big = k % 100 === 0, r1 = R - 34, r0 = r1 - (big ? 14 : 7);
+      g.beginPath(); g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); g.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      g.strokeStyle = big ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.45)'; g.lineWidth = big ? 4 : 2; g.stroke();
+      if (big) g.fillText(String(k / 100), Math.cos(a) * (r0 - 18), Math.sin(a) * (r0 - 18));
+    }
+    const na = ang(kmh);
+    g.beginPath(); g.moveTo(-Math.cos(na) * 14, -Math.sin(na) * 14); g.lineTo(Math.cos(na) * (R - 40), Math.sin(na) * (R - 40));
+    g.strokeStyle = '#ff3b3b'; g.lineWidth = 6; g.shadowColor = 'rgba(255,40,40,.7)'; g.shadowBlur = 10; g.stroke(); g.shadowBlur = 0;
+    g.beginPath(); g.arc(0, 0, 10, 0, Math.PI * 2); g.fillStyle = '#e8ecf2'; g.fill();
+    g.fillStyle = '#fff'; g.font = 'italic 900 52px ui-monospace,Menlo,monospace'; g.fillText(String(v), 0, R * 0.48);
+    g.font = '700 16px system-ui'; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillText('km/h', 0, R * 0.72);
+    g.restore();
+  }
   _set(el, txt) { if (el._t !== txt) { el._t = txt; el.textContent = txt; } }
   _msg(text, dur = 0) { this.el.msg.textContent = text; this.msgT = dur; }
   _count(text, go = false, dur = 0) { this.el.count.textContent = text; this.el.count.classList.toggle('go', go); this.countT = dur; }
@@ -664,6 +747,7 @@ export class GameController {
     if (replay) this._replayCamera(dt); else this._camera(dt);
     this.fx.applyShake(this.camera, dt);
     this.A.T.turbo.offset.y = (this.A.T.turbo.offset.y - dt * 2.6) % 1;
+    this.sky.material.uniforms.time.value += dt;
     this.A.T.seaN.offset.x = (this.A.T.seaN.offset.x + dt * 0.004) % 1; this.A.T.seaN.offset.y = (this.A.T.seaN.offset.y + dt * 0.0025) % 1;
     this.A.T.waterN.offset.x = (this.A.T.waterN.offset.x + dt * 0.05) % 1;
     this.A.T.boost.offset.y = (this.A.T.boost.offset.y - dt * 1.6) % 1;
@@ -671,8 +755,9 @@ export class GameController {
     const raceT = replay ? Math.min(this.rp.t, this.lastRun.time) : this.state === 'running' ? (this.raceTicks + alpha) * DT : this.state === 'finished' ? this.finalTime : 0;
     this._set(this.el.timer, fmtTime(raceT));
     this._set(this.el.cp, (this.track.closed ? `LAP ${Math.min(this.lap, this.laps)}/${this.laps} · ` : '') + `CP ${this.nextCp}/${this.track.cpCount}`);
-    this._set(this.el.spd, String(Math.round(speed * 3.6)));
-    this.el.boost.style.width = (replay ? 0 : Math.min(1, P.boostT / 1.6) * 100).toFixed(0) + '%';
+    this._gauge(speed * 3.6, replay ? 0 : Math.min(1, P.boostT / 1.6), P.boostMul > 1.2);
+    const racing = this.state === 'running';
+    if (racing !== this._racing) { this._racing = racing; document.body.classList.toggle('racing', racing); if (racing) this.$('tl').classList.remove('peek'); }
     if (this.deltaT > 0) { this.deltaT -= dt; if (this.deltaT <= 0) this.el.delta.classList.remove('show'); }
     if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) this.el.msg.textContent = ''; }
     if (this.countT > 0 && this.state !== 'countdown') { this.countT -= dt; if (this.countT <= 0) this._count(''); }

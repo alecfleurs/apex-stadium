@@ -3,7 +3,7 @@
 html,body{margin:0;height:100%;overflow:hidden;background:#0b1220;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .hud{position:fixed;z-index:5;pointer-events:none}
-#tl{top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));display:flex;flex-direction:column;gap:6px;width:236px;pointer-events:auto}
+#tl{top:calc(10px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));display:flex;flex-direction:column;gap:6px;pointer-events:auto;transition:transform .35s ease,opacity .35s ease}
 .tlrow{display:flex;gap:6px}
 #tl .sel{width:100%;max-width:none}
 .btn{width:40px;height:40px;border-radius:11px;border:1px solid var(--br);background:var(--bg);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
@@ -93,7 +93,7 @@ body.touch #replayBar{bottom:auto;top:calc(110px + env(safe-area-inset-top))}
 .dbtn i svg{width:24px;height:24px}
 .dbtn.active{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .dbtn small{opacity:.6}
-@media (max-width:700px){#tl{width:200px}.tlrow .btn{width:36px;height:36px}}
+
 
 #fx{position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
 #flash{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,rgba(46,230,170,0) 40%,rgba(46,230,170,.35) 100%);opacity:0}
@@ -101,3 +101,28 @@ body.touch #replayBar{bottom:auto;top:calc(110px + env(safe-area-inset-top))}
 @keyframes cpflash{0%{opacity:1}100%{opacity:0}}
 .rival{color:#ffa035}
 .ftbtns{flex-wrap:wrap}
+
+/* ---- v1.5 HUD: compact, translucent, out of the way while racing ---- */
+#tl .btn{width:36px;height:36px;border-radius:10px;background:rgba(10,16,28,.32);border-color:rgba(255,255,255,.12)}
+#tl .btn svg{width:19px;height:19px}
+#btnLaps{width:40px;font-size:13px}
+body.racing #tl:not(.peek){transform:translateX(calc(-100% + 14px));opacity:.45}
+body.racing #tl:not(.peek)::after{content:"";position:absolute;right:-2px;top:8px;bottom:8px;width:3px;border-radius:2px;background:rgba(255,255,255,.55)}
+body.racing #help{opacity:0}
+#help{transition:opacity .4s}
+.trackrow{display:flex;gap:8px;margin-bottom:14px}
+.trackrow .sel{flex:1;min-width:0;max-width:none}
+#speedo{top:calc(6px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));bottom:auto;width:132px;height:132px}
+#gauge{width:100%;height:100%;display:block}
+body.touch #speedo{top:calc(6px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));bottom:auto}
+@media (max-height:480px){#speedo,body.touch #speedo{width:112px;height:112px}}
+.tz{background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.13);color:rgba(255,255,255,.5);font-size:12px;border-radius:18px}
+.tz svg{width:28px;height:28px;opacity:.7}
+.tz.on{background:rgba(41,211,255,.2);border-color:rgba(41,211,255,.6)}
+#tzLeft,#tzRight{width:clamp(66px,9.5vw,100px);height:clamp(66px,21vh,112px)}
+#tzRight{left:calc(24px + clamp(66px,9.5vw,100px) + env(safe-area-inset-left))}
+#tzGas{width:clamp(72px,10.5vw,108px);height:clamp(88px,27vh,140px)}
+#tzBrake{right:calc(24px + clamp(72px,10.5vw,108px) + env(safe-area-inset-right));width:clamp(62px,9vw,92px);height:clamp(62px,18vh,98px)}
+#tbRow{left:calc(8px + env(safe-area-inset-left));right:auto;top:50%;transform:translateY(-62%);flex-direction:column;gap:6px}
+#tbRow .btn{width:38px;height:38px;font:800 10px system-ui;background:rgba(10,16,28,.25);border-color:rgba(255,255,255,.12);opacity:.8}
+#tbRow .btn svg{width:18px;height:18px}

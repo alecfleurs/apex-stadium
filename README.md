@@ -15,8 +15,10 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - Respawn at a checkpoint keeps the speed you crossed it with
 - Three camera modes: chase, far chase and **cockpit** (T-cam above the driver, follows pitch and roll through loops)
 - **Themes**: Stadium, Rooftops (track on building tops, jumps over open streets) and Harbor (quays, arched bridges, open water). Falling off a roof or into the sea respawns you at the last checkpoint; the clock keeps running
-- **Water** surface for puddle sections (slow, slippery, spray)
+- **Water** puddles: an elliptical patch on one side of the road (alternating sides); drive around it to keep your speed
 - Physically based materials with sky reflections, clear-coat paint, analytic surface normals for smooth curves and banks
+- Drifting clouds, distant hill ranges, tree belt, varied skyline
+- Minimal HUD: analogue + digital speedometer top right, toolbar tucks to the left edge while racing (tap to slide it out), track picker and generator in Settings
 - Real-time shadows, drift smoke, dirt dust, sparks, exhaust flames, skid marks, checkpoint flash, speed streaks and camera shake (Shadows / Effects toggles in Settings)
 - Ghost of your personal best, checkpoint split deltas, millisecond timing
 - Medals (Author / Gold / Silver / Bronze) from the autopilot's time on default tuning

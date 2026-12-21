@@ -29,8 +29,14 @@ export class GeoBuf {
     g.setIndex(this.ix);
     // analytic normals (continuous across block seams) when every vertex supplied one
     if (this.n.length === this.p.length) {
-      // grids run along the track and across it left-to-right, which winds them face-down; flip so the supplied up-normals face the camera
-      for (let i = 0; i < this.ix.length; i += 3) { const t = this.ix[i + 1]; this.ix[i + 1] = this.ix[i + 2]; this.ix[i + 2] = t; }
+      // make every triangle face the way its supplied normal points (grids can be wound either way)
+      const P = this.p, N = this.n;
+      for (let i = 0; i < this.ix.length; i += 3) {
+        const a = this.ix[i] * 3, b = this.ix[i + 1] * 3, c = this.ix[i + 2] * 3;
+        const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx;
+        if (gx * N[a] + gy * N[a + 1] + gz * N[a + 2] < 0) { const t = this.ix[i + 1]; this.ix[i + 1] = this.ix[i + 2]; this.ix[i + 2] = t; }
+      }
       g.setIndex(this.ix); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     } else g.computeVertexNormals();
     g.computeBoundingSphere(); return g;
@@ -112,16 +118,20 @@ export class TrackBuilder {
   spawn() { const b = this.startBlock, [x, z] = b.toWorld(0, -6); return { pos: new THREE.Vector3(x, b.by, z), yaw: b.ang }; }
   _hasLowerAt(b, x, z) { return this.blocksAt(x, z).some(o => o !== b && o.by + o.minH < b.by + b.minH - 1); }
   _build() {
-    const M = this.A.M, B = { road: new GeoBuf(), dirt: new GeoBuf(), water: new GeoBuf(), curb: new GeoBuf(), wall: new GeoBuf(), conc: new GeoBuf(), building: new GeoBuf(), quay: new GeoBuf(), steel: new GeoBuf() };
+    const M = this.A.M, B = { road: new GeoBuf(), dirt: new GeoBuf(), wet: new GeoBuf(), water: new GeoBuf(), curb: new GeoBuf(), wall: new GeoBuf(), conc: new GeoBuf(), building: new GeoBuf(), quay: new GeoBuf(), steel: new GeoBuf() };
     const gy = this.groundY, theme = this.def.theme || 'stadium';
     for (const b of this.blocks) {
       if (b.isPath) { this._buildPath(b, B); this._decorate(b); continue; }
       const nT = b.isCurve ? 16 * b.size : 2;
-      const R = B[b.surface] || B.road;
+      const R = b.surface === 'dirt' ? B.dirt : B.road;
       const H = (t, off) => { const [lx, lz] = b.pointAt(t, off); return [lx, lz, b.by + b.heightL(lx, lz)]; };
       const bottom = b.by + b.minH - 1.4;
       const surf = (t, off, lift, u, v) => { const [lx, lz, y] = H(t, off), [x, z] = b.toWorld(lx, lz), n = b.normalL(lx, lz); return [x, y + lift, z, u, v, n[0], n[1], n[2]]; };
       R.grid(nT, 2, (i, j) => surf(i / nT, -HALF_W + j / 2 * ROAD_W, 0, j / 2, i / nT * b.len / ROAD_W));
+      if (b.puddle) { // dark wet rim, then the water itself, as polar grids over the ellipse in (offset, t) space
+        const p = b.puddle, ell = (buf, k, lift) => buf.grid(4, 28, (i, j) => { const r = i / 4 * k, th = j / 28 * Math.PI * 2; return surf(0.5 + Math.sin(th) * r * p.b / b.len, p.o + Math.cos(th) * r * p.a, lift, Math.cos(th) * r * 0.5 + 0.5, Math.sin(th) * r * 0.5 + 0.5); });
+        ell(B.wet, 1.18, 0.02); ell(B.water, 1, 0.04);
+      }
       for (const sg of [-1, 1]) {
         B.curb.grid(nT, 1, (i, j) => surf(i / nT, sg * (HALF_W - CURB_W + j * CURB_W), 0.03, j, i / nT * b.len / 3.5));
         B.wall.grid(nT, 1, (i, j) => { const t = i / nT, [lx, lz, y] = H(t, sg * HALF_W), [x, z] = b.toWorld(lx, lz); return [x, y + j * WALL_H, z, t * b.len / 8, j]; });
@@ -137,7 +147,7 @@ export class TrackBuilder {
       this._decorate(b);
     }
     if (theme !== 'stadium') this._foundations(B, theme);
-    const shiny = { road: 1, dirt: 1, water: 1, curb: 1 };
+    const shiny = { road: 1, dirt: 1, wet: 1, water: 1, curb: 1 };
     for (const k of Object.keys(B)) {
       const g = B[k].build(); if (!g) continue;
       const m = new THREE.Mesh(g, M[k]); m.receiveShadow = true; m.castShadow = !shiny[k];
