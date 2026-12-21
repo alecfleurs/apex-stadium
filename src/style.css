@@ -94,3 +94,10 @@ body.touch #replayBar{bottom:auto;top:calc(110px + env(safe-area-inset-top))}
 .dbtn.active{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .dbtn small{opacity:.6}
 @media (max-width:700px){#tl{width:200px}.tlrow .btn{width:36px;height:36px}}
+
+#fx{position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
+#flash{position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at center,rgba(46,230,170,0) 40%,rgba(46,230,170,.35) 100%);opacity:0}
+#flash.on{animation:cpflash .45s ease-out}
+@keyframes cpflash{0%{opacity:1}100%{opacity:0}}
+.rival{color:#ffa035}
+.ftbtns{flex-wrap:wrap}

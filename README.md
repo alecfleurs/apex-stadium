@@ -10,6 +10,10 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - Loops (need ~110 km/h at entry or you fall off the top), wall-rides (slide down if slow), dirt surfaces, boost and turbo pads
 - Lap mode on closed circuits (1 / 3 / 5 laps, records kept per lap count), lap times on the finish screen
 - Replay of your last run with trackside TV cameras and your PB ghost alongside
+- Generator builds **sprints or circuits** (circuits close with an A* search back into the start line)
+- **Ghost links**: share your PB as a link (`#g=APXG1…`, ~4 KB for a 3-lap run). Opening it loads the same track (built-in, generated from its seed, or custom) and races you against an orange rival ghost
+- Respawn at a checkpoint keeps the speed you crossed it with
+- Real-time shadows, drift smoke, dirt dust, sparks, exhaust flames, skid marks, checkpoint flash, speed streaks and camera shake (Shadows / Effects toggles in Settings)
 - Ghost of your personal best, checkpoint split deltas, millisecond timing
 - Medals (Author / Gold / Silver / Bronze) from the autopilot's time on default tuning
 - Track codes: export / import any track as Base64 (raw JSON also accepted)
@@ -36,6 +40,8 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/TrackGenerator.js` | seeded procedural tracks |
 | `src/Autopilot.js` | robot driver for validation, medal times and debug recordings |
 | `src/GhostRecorder.js`, `src/AudioEngine.js`, `src/InputManager.js` | ghosts, Web Audio synth, input |
+| `src/GhostShare.js` | compact ghost share codes |
+| `src/Effects.js` | particles, skid marks, speed streaks, camera shake |
 
 ## Develop
 ```

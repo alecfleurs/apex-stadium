@@ -14,6 +14,8 @@
 </head>
 <body>
 <canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<div id="flash"></div>
 
 <div id="tl" class="hud">
   <div class="tlrow">
@@ -43,7 +45,7 @@
   <div id="ftMedal"></div>
   <div id="ftLaps"></div>
   <div id="ftPb"></div>
-  <div class="ftbtns"><button class="pill" id="ftReplay">Watch replay</button><button class="pill acc" id="ftRetry">Retry (R)</button></div>
+  <div class="ftbtns"><button class="pill" id="ftShare">Share ghost</button><button class="pill" id="ftReplay">Watch replay</button><button class="pill acc" id="ftRetry">Retry (R)</button></div>
 </div>
 
 <div id="drawer">
@@ -52,6 +54,8 @@
     <button class="dbtn" id="btnCam"><i></i><span>Camera <small>(C)</small></span></button>
     <button class="dbtn" id="btnTouch"><i></i><span>Touch controls</span></button>
     <button class="dbtn" id="btnCode"><i></i><span>Track code</span></button>
+    <button class="dbtn" id="btnShadows"><i></i><span>Shadows</span></button>
+    <button class="dbtn" id="btnFx"><i></i><span>Effects</span></button>
   </div>
   <div class="dh"><b>Car tuning</b></div>
   <div id="tuneList"></div>
@@ -62,7 +66,7 @@
 <div id="codeModal" class="modal hidden">
   <div class="card">
     <h3>Track Code</h3>
-    <p>Copy the current track as a Base64 code, or paste one (raw JSON also works) to import and drive it.</p>
+    <p>Copy the current track as a Base64 code, or paste a track code, raw JSON or a ghost link (APXG1…) to import it.</p>
     <textarea id="codeText" spellcheck="false"></textarea>
     <div class="err" id="codeErr"></div>
     <div class="row">
@@ -82,6 +86,7 @@
     <p>Same seed, difficulty and length always build the same track, so you can share a seed to race the same layout. Every generated track is test-driven before you get it.</p>
     <label class="flabel">Seed</label>
     <div class="seedrow"><input id="genSeed" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="pill" id="genDice" type="button">Random</button></div>
+    <label class="flabel">Type</label><div class="segs" id="genType"></div>
     <label class="flabel">Difficulty</label><div class="segs" id="genDiff"></div>
     <label class="flabel">Length</label><div class="segs" id="genLen"></div>
     <div class="err" id="genErr"></div>

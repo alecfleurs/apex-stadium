@@ -70,6 +70,19 @@ describe('generator', () => {
     expect([...seen].some(t => t.startsWith('loop_'))).toBe(true);
     expect([...seen].some(t => t.startsWith('wallride_'))).toBe(true);
   });
+  it('builds closed, drivable circuits', () => {
+    for (const [s, d, l] of [['ALPHA', 'easy', 'short'], ['K7Q2Z', 'medium', 'medium'], ['12345', 'hard', 'long'], ['ZEBRA', 'medium', 'long']]) {
+      const g = generateTrack(s, d, l, 'circuit'), tr = load(g.def);
+      expect(tr.closed).toBe(true);
+      expect(g.def.blocks.some(b => b.type === 'finish')).toBe(false);
+      const overlaps = [...tr.hash.values()].filter(v => new Set(v.map(b => b.gy)).size !== v.length).length;
+      expect(overlaps).toBe(0);
+      expect(runAutopilot(g.def, { laps: 2 }).ok).toBe(true);
+    }
+  });
+  it('sprint and circuit from the same seed differ', () => {
+    expect(JSON.stringify(generateTrack('SAME', 'medium', 'short').def.blocks)).not.toBe(JSON.stringify(generateTrack('SAME', 'medium', 'short', 'circuit').def.blocks));
+  });
   it('is deterministic', () => {
     expect(JSON.stringify(generateTrack('SAME', 'hard', 'short').def)).toBe(JSON.stringify(generateTrack('SAME', 'hard', 'short').def));
   });

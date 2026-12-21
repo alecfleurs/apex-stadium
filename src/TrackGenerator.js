@@ -114,10 +114,47 @@ function tryPlace(occ, st, tokens) {
   return { st: s2, out };
 }
 
-function layout(rng, diff, len) {
+/* A* search for a sequence of plain pieces that takes the head of the track back to the start line
+   (arriving at cell 0,0 heading +z on level 0), respecting occupancy and not crossing itself. */
+function closeLoop(occ, head, diff) {
+  const sizes = new Set(diff.sizes.map(s => s[0]));
+  const moves = [['S', 1], ['D', 1.2]];
+  for (const n of [1, 2, 3]) if (sizes.has(n) || n === 2) moves.push(['R' + n, n === 1 ? 1.3 : n * 1.4], ['L' + n, n === 1 ? 1.3 : n * 1.4]);
+  const goal = { x: 0, z: 0, y: 0, d: 0 }, isGoal = s => s.x === 0 && s.z === 0 && s.y === 0 && s.d === 0;
+  const h = s => Math.abs(s.x) + Math.abs(s.z) + Math.abs(s.y) * 1.5 + (s.d === 0 ? 0 : 1.5);
+  const open = [{ st: head, g: 0, f: h(head), tok: null, parent: null, cells: [] }], best = new Map();
+  const pathCells = node => { const out = []; for (let n = node; n; n = n.parent) out.push(...n.cells); return out; };
+  for (let it = 0; it < 15000 && open.length; it++) {
+    let bi = 0; for (let i = 1; i < open.length; i++) if (open[i].f < open[bi].f) bi = i;
+    const node = open[bi]; open[bi] = open[open.length - 1]; open.pop();
+    if (node.g > 0 && isGoal(node.st)) { const toks = []; for (let n = node; n && n.tok; n = n.parent) toks.unshift(n.tok); return toks; }
+    if (node.g > 60) continue;
+    const used = new Occupancy(); for (const c of pathCells(node)) used.add(c);
+    for (const [tok, cost] of moves) {
+      if (tok === 'D' && node.st.y <= 0) continue;
+      const s2 = { ...node.st }, out = { blocks: [], cells: [] };
+      applyToken(s2, tok, out);
+      if (Math.abs(s2.x) > 40 || Math.abs(s2.z) > 40) continue;
+      if (!out.cells.every(c => occ.fits(c) && used.fits(c))) continue;
+      const atGoal = isGoal(s2), headCell = { x: s2.x, z: s2.z, lo: s2.y, hi: s2.y };
+      if (!atGoal && (!occ.fits(headCell) || !used.fits(headCell))) continue;
+      const key = `${s2.x},${s2.z},${s2.y},${s2.d}`, g = node.g + cost;
+      if (best.has(key) && best.get(key) <= g) continue;
+      best.set(key, g);
+      open.push({ st: s2, g, f: g + 1.4 * h(s2), tok, parent: node, cells: out.cells });
+    }
+  }
+  return null;
+}
+
+function layout(rng, diff, len, circuit) {
   const occ = new Occupancy(), blocks = [];
   const start = tryPlace(occ, { x: 0, y: 0, z: 0, d: 0 }, ['ST', 'S', 'S']);
   start.out.cells.forEach(c => occ.add(c)); blocks.push(...start.out.blocks);
+  // circuits: keep the approach to the start line free for the closing path
+  const approach = circuit ? [{ x: 0, z: -1, lo: 0, hi: 2 }, { x: 0, z: -2, lo: 0, hi: 2 }] : [];
+  approach.forEach(c => occ.add(c));
+  const bodyLen = circuit ? Math.round(len.blocks * 0.55) : len.blocks;
   const sinceCurve = () => { let n = 0; for (let i = blocks.length - 1; i >= 0 && !/^(curve|wallride)/.test(blocks[i].type); i--) n++; return n; };
   const minCurves = Math.floor(len.blocks / 9);
   const frame = (st, prev) => ({ st, opts: candidates(rng, st, diff, prev, sinceCurve()), placed: null });
@@ -135,7 +172,20 @@ function layout(rng, diff, len) {
       fr.placed = { out: r.out, kind: c.kind, st: r.st }; break;
     }
     if (!fr.placed) { stack.pop(); continue; }
-    if (blocks.length >= len.blocks) {
+    if (blocks.length >= bodyLen) {
+      if (circuit) {
+        approach.forEach(c => occ.remove(c));
+        const toks = closeLoop(occ, fr.placed.st, diff);
+        if (toks) {
+          const st = { ...fr.placed.st }, out = { blocks: [], cells: [] };
+          for (const t of toks) applyToken(st, t, out);
+          blocks.push(...out.blocks);
+          if (blocks.filter(b => /^(curve|wallride)/.test(b.type)).length >= minCurves) return blocks;
+          blocks.length -= out.blocks.length;
+        }
+        approach.forEach(c => occ.add(c));
+        return null; // let the caller retry with the next seed attempt
+      }
       if (blocks.filter(b => /^(curve|wallride)/.test(b.type)).length < minCurves) return null;
       const fin = tryPlace(occ, fr.placed.st, ['S', 'S', 'F', 'S', 'S']);
       if (fin) { blocks.push(...fin.out.blocks); return blocks; }
@@ -158,16 +208,19 @@ function placeCheckpoints(blocks, count) {
 }
 
 /* Generate a track. Deterministic for a given seed/difficulty/length. */
-export function generateTrack(seed, difficulty = 'medium', length = 'medium') {
+export const GEN_TYPES = { sprint: { label: 'Sprint' }, circuit: { label: 'Circuit' } };
+
+export function generateTrack(seed, difficulty = 'medium', length = 'medium', type = 'sprint') {
   const diff = GEN_DIFFICULTIES[difficulty] || GEN_DIFFICULTIES.medium, len = GEN_LENGTHS[length] || GEN_LENGTHS.medium;
-  const base = seedToInt(`${seed}|${difficulty}|${length}`);
-  for (let attempt = 0; attempt < 40; attempt++) {
+  const circuit = type === 'circuit';
+  const base = seedToInt(`${seed}|${difficulty}|${length}` + (circuit ? '|circuit' : ''));
+  for (let attempt = 0; attempt < (circuit ? 80 : 40); attempt++) {
     const rng = mulberry32(base + attempt * 7919);
-    const blocks = layout(rng, diff, len);
+    const blocks = layout(rng, diff, len, circuit);
     if (!blocks) continue;
     placeCheckpoints(blocks, len.cps);
-    const def = { name: `${seed} · ${diff.label}`, blocks };
-    const run = runAutopilot(def, { maxTime: 180 });
+    const def = { name: `${seed} · ${diff.label}`, ...(circuit ? { laps: 3 } : {}), blocks };
+    const run = runAutopilot(def, { maxTime: 180, laps: 1 });
     if (run.ok) return { def, author: run.time, attempt };
   }
   throw new Error('Could not build a drivable track from this seed. Try another one.');

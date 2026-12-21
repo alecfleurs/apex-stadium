@@ -121,7 +121,11 @@ export class TrackBuilder {
       }
       this._decorate(b);
     }
-    for (const k of ['road', 'dirt', 'curb', 'wall', 'conc']) { const g = B[k].build(); if (g) this.group.add(new THREE.Mesh(g, M[k])); }
+    for (const k of ['road', 'dirt', 'curb', 'wall', 'conc']) {
+      const g = B[k].build(); if (!g) continue;
+      const m = new THREE.Mesh(g, M[k]); m.receiveShadow = true; m.castShadow = k === 'conc' || k === 'wall';
+      this.group.add(m);
+    }
   }
   // Ribbon mesh for loops and wall-rides: road, curbs, walls along the surface normal, and an underside slab.
   _buildPath(b, B) {
@@ -160,7 +164,7 @@ export class TrackBuilder {
     const lm = new THREE.MeshBasicMaterial({ map: label }); lm.userData.ownTex = true;
     for (const s of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.9, 7.2, 0.9), mat); p.position.set(s * (HALF_W + 0.9), 3.6, 0); p.userData.ownMat = true; grp.add(p); }
     const beam = new THREE.Mesh(new THREE.BoxGeometry(ROAD_W + 2.7, 1.8, 0.8), [mat, mat, mat, mat, lm, lm]); beam.position.y = 6.6; beam.userData.ownMat = true; grp.add(beam);
-    grp.position.set(b.cx, b.by, b.cz); grp.rotation.y = b.ang; this.group.add(grp);
+    grp.position.set(b.cx, b.by, b.cz); grp.rotation.y = b.ang; grp.traverse(o => { if (o.isMesh) o.castShadow = true; }); this.group.add(grp);
     this.gateVis.set(b, { mat, base: col });
   }
   setGatePassed(b, passed) { const g = this.gateVis.get(b); if (g && b.type === 'checkpoint') g.mat.color.setHex(passed ? 0x22c55e : g.base); }

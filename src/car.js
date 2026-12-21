@@ -9,9 +9,9 @@ export function taperBox(w, h, l, fx = 1, fy = 1, bx = 1, by = 1, dropF = 0) {
   }
   g.computeVertexNormals(); return g;
 }
-export function buildCar(A, ghost = false) {
+export function buildCar(A, ghost = false, ghostColor = 0x40e8ff) {
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-  const gm = ghost ? new THREE.MeshBasicMaterial({ color: 0x40e8ff, transparent: true, opacity: 0.33, depthWrite: false }) : null;
+  const gm = ghost ? new THREE.MeshBasicMaterial({ color: ghostColor, transparent: true, opacity: 0.33, depthWrite: false }) : null;
   const mk = (c, sh = 70, sp = 0x555555) => ghost ? gm : new THREE.MeshPhongMaterial({ color: c, shininess: sh, specular: sp });
   const red = mk(0xe3141f, 90, 0x888888), white = mk(0xf3f4f6), dark = mk(0x17191d, 30, 0x222222), carbon = mk(0x2b2f36, 40), yellow = mk(0xffcf1a), teal = mk(0x16c1d8);
   const brake = ghost ? gm : new THREE.MeshPhongMaterial({ color: 0x3a0000, emissive: 0xff1a1a, emissiveIntensity: 0.22 });
