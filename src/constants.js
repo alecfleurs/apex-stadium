@@ -15,7 +15,8 @@ export const GHOST_EVERY = 3;    // 3 ticks = 50 ms
 export const UP = new THREE.Vector3(0, 1, 0);
 export const SUN_DIR = new THREE.Vector3(0.45, 0.78, 0.32).normalize();
 export const SKY = { top: '#2c7be0', horizon: '#cfe6f7', bottom: '#b7d2e6' };
-export const BLOCK_TYPES = ['straight', 'curve_left', 'curve_right', 'ramp_up', 'ramp_down', 'boost', 'checkpoint', 'start', 'finish'];
+export const BLOCK_TYPES = ['straight', 'curve_left', 'curve_right', 'ramp_up', 'ramp_down', 'boost', 'turbo', 'checkpoint', 'start', 'finish', 'loop_left', 'loop_right', 'wallride_left', 'wallride_right'];
+export const PAD_TYPES = { boost: { time: 1.1, mul: 1 }, turbo: { time: 1.6, mul: 1.9 } };
 
 export const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;

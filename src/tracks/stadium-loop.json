@@ -24,7 +24,6 @@
   {"type":"curve_right","gridPos":[-8,0,0],"rotation":180,"size":3},
   {"type":"boost","gridPos":[-5,0,-2],"rotation":90},
   {"type":"boost","gridPos":[-4,0,-2],"rotation":90},
-  {"type":"finish","gridPos":[-3,0,-2],"rotation":90},
+  {"type":"straight","gridPos":[-3,0,-2],"rotation":90},
   {"type":"straight","gridPos":[-2,0,-2],"rotation":90},
-  {"type":"curve_right","gridPos":[-1,0,-2],"rotation":90,"size":2}
-]}
+  {"type":"curve_right","gridPos":[-1,0,-2],"rotation":90,"size":2}],"laps":3}

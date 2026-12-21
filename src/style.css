@@ -3,7 +3,9 @@
 html,body{margin:0;height:100%;overflow:hidden;background:#0b1220;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .hud{position:fixed;z-index:5;pointer-events:none}
-#tl{top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));display:flex;gap:6px;flex-wrap:wrap;max-width:min(600px,calc(50vw - 140px));pointer-events:auto}
+#tl{top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));display:flex;flex-direction:column;gap:6px;width:236px;pointer-events:auto}
+.tlrow{display:flex;gap:6px}
+#tl .sel{width:100%;max-width:none}
 .btn{width:40px;height:40px;border-radius:11px;border:1px solid var(--br);background:var(--bg);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
 .btn svg{width:22px;height:22px}
 .btn.off{opacity:.42}
@@ -59,7 +61,7 @@ body.touch #touch{display:block}
 #tzRight{left:calc(28px + clamp(84px,13vw,130px) + env(safe-area-inset-left))}
 #tzGas{right:calc(16px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:clamp(92px,14vw,140px);height:clamp(110px,34vh,190px)}
 #tzBrake{right:calc(28px + clamp(92px,14vw,140px) + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));width:clamp(80px,12vw,120px);height:clamp(80px,22vh,124px)}
-#tbRow{position:absolute;pointer-events:auto;right:calc(16px + env(safe-area-inset-right));bottom:calc(30px + clamp(110px,34vh,190px) + env(safe-area-inset-bottom));display:flex;gap:8px}
+#tbRow{position:absolute;pointer-events:auto;right:calc(12px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));display:flex;gap:8px}
 #tbRow .btn{width:46px;height:46px;font:800 12px system-ui}
 body.touch #speedo{right:calc(28px + clamp(92px,14vw,140px) + env(safe-area-inset-right));bottom:calc(30px + clamp(80px,22vh,124px) + env(safe-area-inset-bottom))}
 body.touch #spd{font-size:40px}
@@ -75,3 +77,20 @@ body.touch #spd{font-size:40px}
 .segs button{flex:1;height:38px;border-radius:10px;border:1px solid var(--br);background:rgba(255,255,255,.06);color:#fff;font:700 14px system-ui;cursor:pointer}
 .segs button.on{background:var(--acc);color:#04121c;border-color:var(--acc)}
 .card{max-height:92vh;overflow:auto}
+
+#btnLaps{font:900 italic 14px system-ui;width:44px}
+#ftLaps{font:600 13px var(--mono);margin-top:8px;display:flex;flex-wrap:wrap;gap:6px 12px;justify-content:center;opacity:.9}
+#ftLaps .best{color:var(--good)}
+.ftbtns{display:flex;gap:8px;justify-content:center}
+#replayBar{position:fixed;z-index:11;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 10px 8px 16px;border-radius:24px;background:rgba(10,16,28,.7);border:1px solid var(--br);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#replayBar .rec{font:900 13px system-ui;letter-spacing:.14em;color:#ff4d4d;animation:blink 1.2s steps(2) infinite}
+@keyframes blink{50%{opacity:.35}}
+body.touch #replayBar{bottom:auto;top:calc(110px + env(safe-area-inset-top))}
+
+#sub div{margin-top:2px}
+.dgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:4px 0 16px}
+.dbtn{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:12px;border:1px solid var(--br);background:rgba(255,255,255,.06);color:#fff;font:600 12px system-ui;cursor:pointer}
+.dbtn i svg{width:24px;height:24px}
+.dbtn.active{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.dbtn small{opacity:.6}
+@media (max-width:700px){#tl{width:200px}.tlrow .btn{width:36px;height:36px}}

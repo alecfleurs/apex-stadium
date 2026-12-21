@@ -33,6 +33,16 @@ export function createAssets(renderer) {
     g.lineWidth = 26; g.lineJoin = 'miter'; g.strokeStyle = '#ffd21a'; g.shadowColor = '#ff7a00'; g.shadowBlur = 18;
     for (const y of [40, 168]) { g.beginPath(); g.moveTo(w * 0.14, y + 64); g.lineTo(w * 0.5, y); g.lineTo(w * 0.86, y + 64); g.stroke(); }
   });
+  T.turbo = tex(256, 256, (g, w, h) => {
+    g.fillStyle = 'rgba(230,0,90,0.38)'; g.fillRect(0, 0, w, h);
+    g.lineWidth = 20; g.lineJoin = 'miter'; g.strokeStyle = '#ff4fd8'; g.shadowColor = '#ff0066'; g.shadowBlur = 22;
+    for (const y of [20, 84, 148, 212]) { g.beginPath(); g.moveTo(w * 0.18, y + 46); g.lineTo(w * 0.5, y); g.lineTo(w * 0.82, y + 46); g.stroke(); }
+  });
+  T.dirt = tex(512, 512, (g, w, h) => {
+    g.fillStyle = '#8a6440'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 9000; i++) { const v = rnd(); g.fillStyle = v < .4 ? `rgba(255,220,170,${0.04 + rnd() * 0.08})` : v < .8 ? `rgba(60,35,15,${0.05 + rnd() * 0.12})` : `rgba(120,120,110,${0.15 + rnd() * 0.2})`; const s = 1 + rnd() * 3; g.fillRect(rnd() * w, rnd() * h, s, s); }
+    g.strokeStyle = 'rgba(60,35,15,.25)'; g.lineWidth = 10; for (const x of [0.33, 0.67]) { g.beginPath(); g.moveTo(w * x, 0); g.lineTo(w * x, h); g.stroke(); }
+  });
   T.checker = tex(256, 64, (g, w, h) => {
     for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#111' : '#fafafa'; g.fillRect(i * 32, j * 32, 32, 32); }
   });
@@ -65,6 +75,8 @@ export function createAssets(renderer) {
     wall: new THREE.MeshLambertMaterial({ map: T.wall, side: THREE.DoubleSide }),
     conc: new THREE.MeshLambertMaterial({ color: 0xaab3be, side: THREE.DoubleSide }),
     boost: new THREE.MeshBasicMaterial({ map: T.boost, transparent: true, depthWrite: false, ...po }),
+    turbo: new THREE.MeshBasicMaterial({ map: T.turbo, transparent: true, depthWrite: false, ...po }),
+    dirt: new THREE.MeshLambertMaterial({ map: T.dirt, side: THREE.DoubleSide }),
     checker: new THREE.MeshBasicMaterial({ map: T.checker, ...po }),
     line: new THREE.MeshBasicMaterial({ color: 0xffffff, ...po }),
     cpLine: new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.6, depthWrite: false, ...po }),

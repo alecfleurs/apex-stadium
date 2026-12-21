@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GROUND_Y, DT, GHOST_EVERY, UP, SUN_DIR, SKY, clamp, lerp, mulberry32, fmtTime, fmtDelta, hashStr, b64enc, b64dec, Store, TUNING_SPEC, DEFAULT_TUNING, ICON } from './constants.js';
+import { GROUND_Y, HALF_W, DT, GHOST_EVERY, UP, SUN_DIR, SKY, clamp, lerp, mulberry32, fmtTime, fmtDelta, hashStr, b64enc, b64dec, Store, TUNING_SPEC, DEFAULT_TUNING, ICON } from './constants.js';
 import { createAssets } from './assets.js';
 import { buildCar } from './car.js';
 import { BUILTIN_TRACKS } from './tracks.js';
@@ -14,7 +14,7 @@ import { InputManager } from './InputManager.js';
 /* ===================== GameController ===================== */
 const _pos = new THREE.Vector3(), _quat = new THREE.Quaternion(), _gp = new THREE.Vector3(), _gq = new THREE.Quaternion();
 const _fwd = new THREE.Vector3(), _vd = new THREE.Vector3(), _tgt = new THREE.Vector3(), _off = new THREE.Vector3();
-const _l = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _l = new THREE.Vector3(), _m = new THREE.Matrix4(), _cu = new THREE.Vector3(), _cf = new THREE.Vector3(), _cp = new THREE.Vector3(), _upv = new THREE.Vector3();
 const hexVec = h => { const n = parseInt(h.slice(1), 16); return new THREE.Vector3((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
 
 export class GameController {
@@ -108,7 +108,7 @@ export class GameController {
     const $ = id => document.getElementById(id); this.$ = $;
     this.el = { timer: $('timer'), delta: $('delta'), cp: $('cpInfo'), pb: $('pbInfo'), spd: $('spd'), boost: $('boostFill'), count: $('count'), msg: $('msg'), finish: $('finish') };
     $('btnRestart').innerHTML = ICON.restart; $('tbRestart').innerHTML = ICON.restart; $('btnGhost').innerHTML = ICON.ghost;
-    $('btnTune').innerHTML = ICON.tune; $('btnCode').innerHTML = ICON.code; $('btnCam').innerHTML = ICON.cam; $('btnTouch').innerHTML = ICON.touch;
+    $('btnTune').innerHTML = ICON.tune; $('btnCode').querySelector('i').innerHTML = ICON.code; $('btnCam').querySelector('i').innerHTML = ICON.cam; $('btnTouch').querySelector('i').innerHTML = ICON.touch;
     this._syncButtons();
     const list = $('tuneList'); this.tuneInputs = {};
     for (const s of TUNING_SPEC) {
@@ -127,6 +127,8 @@ export class GameController {
     $('btnGhost').classList.toggle('off', !this.ghostOn);
     $('btnTouch').classList.toggle('active', this.touchMode);
     $('btnCam').classList.toggle('active', this.camMode === 1);
+    const closed = this.track && this.track.closed; $('btnLaps').classList.toggle('hidden', !closed);
+    if (closed) $('btnLaps').textContent = this.laps + 'L';
     $('tbAuto').classList.toggle('active', this.input ? this.input.autoAccel : false);
     document.body.classList.toggle('touch', this.touchMode);
   }
@@ -134,6 +136,9 @@ export class GameController {
     const $ = this.$, I = this.input;
     const click = (id, f) => $(id).addEventListener('click', e => { e.stopPropagation(); this.audio.init(); f(); e.currentTarget.blur(); });
     click('btnRestart', () => this.quickRestart()); click('tbRestart', () => this.quickRestart()); click('ftRetry', () => this.quickRestart());
+    click('ftReplay', () => this.startReplay());
+    click('replayExit', () => this.endReplay());
+    click('btnLaps', () => this.cycleLaps());
     click('tbRespawn', () => this.respawn());
     click('btnGhost', () => { this.ghostOn = !this.ghostOn; Store.set('apex.ghost', this.ghostOn); this._syncButtons(); });
     click('btnMute', () => { this.audio.setMuted(!this.audio.muted); this._syncButtons(); });
@@ -143,7 +148,7 @@ export class GameController {
     click('btnTune', () => $('drawer').classList.toggle('open'));
     click('tuneClose', () => $('drawer').classList.remove('open'));
     click('tuneReset', () => { Object.assign(this.tuning, DEFAULT_TUNING); Store.set('apex.tuning', this.tuning); for (const k in this.tuneInputs) { this.tuneInputs[k].inp.value = this.tuning[k]; this.tuneInputs[k].show(); } });
-    click('btnCode', () => { $('codeText').value = this.exportCode(); $('codeErr').textContent = ''; $('codeModal').classList.remove('hidden'); });
+    click('btnCode', () => { $('drawer').classList.remove('open'); $('codeText').value = this.exportCode(); $('codeErr').textContent = ''; $('codeModal').classList.remove('hidden'); });
     click('codeClose', () => $('codeModal').classList.add('hidden'));
     click('codeCopy', () => { const c = this.exportCode(); $('codeText').value = c; $('codeText').select(); (navigator.clipboard ? navigator.clipboard.writeText(c) : Promise.reject()).then(() => { $('codeErr').textContent = ''; this._msg('Track code copied', 1.4); }).catch(() => { document.execCommand && document.execCommand('copy'); }); });
     click('codeImport', () => { try { this.importCode($('codeText').value); $('codeModal').classList.add('hidden'); } catch (e) { $('codeErr').textContent = e.message; } });
@@ -193,12 +198,24 @@ export class GameController {
     catch (e) { this._msg("Track failed to load: " + e.message, 3); entry = BUILTIN_TRACKS[0]; this.track.load(entry.def); }
     this.trackId = entry.id; Store.set('apex.lastTrack', this.trackId);
     this._populateTracks(); this._buildEnvironment(this.track.bounds);
-    this.pb = Store.get('apex.pb.' + this.trackId, null);
+    this.entry = entry; this._cams = null;
+    this.laps = this.track.closed ? Store.get('apex.laps.' + this.trackId, this.track.def.laps || 3) : 1;
+    this._syncButtons(); this._loadRecords();
+    this.restart(countdown);
+  }
+  _pbKey() { return 'apex.pb.' + this.trackId + (this.track.closed ? '.L' + this.laps : ''); }
+  _loadRecords() {
+    this.pb = Store.get(this._pbKey(), null);
     if (this.pb && !(this.pb.time > 0)) this.pb = null;
     this.ghost.setPlayback(this.pb && this.pb.ghost);
-    this.medals = this._medalsFor(entry);
+    this.medals = this._medalsFor(this.entry);
     this._showPbLine();
-    this.restart(countdown);
+  }
+  cycleLaps() {
+    if (!this.track.closed) return;
+    const opts = [1, 3, 5]; this.laps = opts[(opts.indexOf(this.laps) + 1) % opts.length] || 3;
+    Store.set('apex.laps.' + this.trackId, this.laps); this._syncButtons(); this._loadRecords();
+    this._msg(`${this.laps} lap${this.laps > 1 ? 's' : ''}`, 1.4); this.restart(true);
   }
 
   _capCustom() {
@@ -207,10 +224,10 @@ export class GameController {
     this.customTracks = [...imp, ...gen];
   }
   _medalsFor(entry) {
-    if (entry.author) return medalTimes(entry.author);
-    const key = `apex.author.${entry.id}.${AUTOPILOT_VERSION}.${hashStr(JSON.stringify(this.track.def.blocks))}`;
+    if (entry.author && !this.track.closed) return medalTimes(entry.author);
+    const key = `apex.author.${entry.id}.${AUTOPILOT_VERSION}.L${this.laps}.${hashStr(JSON.stringify(this.track.def.blocks))}`;
     let a = Store.get(key, null);
-    if (a == null) { const r = runAutopilot(this.track); a = r.ok ? r.time : 0; Store.set(key, a); }
+    if (a == null) { const r = runAutopilot(this.track, { laps: this.laps }); a = r.ok ? r.time : 0; Store.set(key, a); }
     return a > 0 ? medalTimes(a) : null;
   }
   _showPbLine() {
@@ -262,16 +279,19 @@ export class GameController {
 
   /* ---------- race flow ---------- */
   restart(countdown) {
+    if (this.state === 'replay') this.$('replayBar').classList.add('hidden');
     const sp = this.track.spawn(); this.physics.reset(sp.pos, sp.yaw);
     this.state = countdown ? 'countdown' : 'ready'; this.cd = 3; this.cdShown = 0;
     this.raceTicks = 0; this.finalTime = null; this.nextCp = 0; this.splits = []; this.lastCp = null;
+    this.lap = 1; this.lapStart = 0; this.lapTimes = [];
+    if (this.state !== 'replay') this.$('replayBar').classList.add('hidden');
     this.ghost.start(); this.track.resetGates(); this.el.finish.classList.add('hidden');
     this._delta('', null, 0); this._count(''); this.snapCam = true;
     this._msg(countdown ? '' : (this.touchMode ? 'Press GAS to start' : 'Press W / ↑ to start'));
   }
   quickRestart() { if (this.state === 'intro') { this.audio.init(); this.restart(true); return; } this.restart(false); }
   respawn() {
-    if (this.state !== 'running') { if (this.state === 'finished') this.restart(false); return; }
+    if (this.state !== 'running') { if (this.state === 'finished' || this.state === 'replay') this.restart(false); return; }
     if (!this.lastCp) { this.restart(false); return; }
     const b = this.lastCp, [x, z] = b.toWorld(0, 1);
     this.physics.reset(new THREE.Vector3(x, b.by, z), b.ang); this.snapCam = true;
@@ -280,7 +300,7 @@ export class GameController {
   step() {
     const inp = this.lastInp = this.input.sample(this.touchMode), P = this.physics;
     switch (this.state) {
-      case 'intro': return;
+      case 'intro': case 'replay': return;
       case 'countdown': {
         this.cd -= DT; const n = Math.ceil(this.cd);
         if (n > 0 && n !== this.cdShown) { this.cdShown = n; this._count(String(n), false, 1); this.audio.count(); }
@@ -304,7 +324,8 @@ export class GameController {
   }
   _physEvents() {
     const e = this.physics.events;
-    if (e.boost) this.audio.whoosh();
+    if (e.boost) this.audio.whoosh(e.boost === 'turbo');
+    if (e.fall) this._msg('Too slow for the loop!', 1.6);
     if (e.wall > 7) this.audio.thump(Math.min(1, e.wall / 30));
     if (e.land > 6) this.audio.thump(Math.min(1, e.land / 25));
   }
@@ -312,18 +333,32 @@ export class GameController {
     if (this.state !== 'running') return;
     if (b.type === 'checkpoint') {
       if (b.cpIndex !== this.nextCp) return;
-      this.splits.push(t); this.nextCp++; this.lastCp = b; this.track.setGatePassed(b, true);
-      const ref = this.pb && this.pb.splits ? this.pb.splits[b.cpIndex] : null;
-      if (ref != null) { const d = t - ref; this._delta(fmtDelta(d), d <= 0 ? 'good' : 'bad', 2.8); this.audio.cp(d <= 0 ? 1 : -1); }
-      else { this._delta(fmtTime(t), 'neutral', 2.8); this.audio.cp(0); }
+      this.nextCp++; this.lastCp = b; this.track.setGatePassed(b, true);
+      this._split(t);
+    } else if (b.type === 'start') { // lap line on closed circuits
+      if (this.nextCp < this.track.cpCount || t < 3) return;
+      this.lapTimes.push(t - this.lapStart);
+      if (this.lap >= this.laps) { this._finish(t); return; }
+      this._split(t);
+      this.lap++; this.lapStart = t; this.nextCp = 0; this.lastCp = b; this.track.resetGates();
+      this._msg(this.lap === this.laps ? 'FINAL LAP' : `LAP ${this.lap}/${this.laps}`, 1.6);
     } else if (b.type === 'finish') {
       if (this.nextCp < this.track.cpCount) { this._msg(`Checkpoint missed! (${this.nextCp}/${this.track.cpCount})`, 1.8); this.audio.tone(200, 0.3, { vol: 0.1 }); return; }
       this._finish(t);
     }
   }
+  // Split deltas compare the n-th split of this run with the n-th split of the PB (checkpoints and lap lines in order).
+  _split(t) {
+    const i = this.splits.length; this.splits.push(t);
+    const ref = this.pb && this.pb.splits ? this.pb.splits[i] : null;
+    if (ref != null) { const d = t - ref; this._delta(fmtDelta(d), d <= 0 ? 'good' : 'bad', 2.8); this.audio.cp(d <= 0 ? 1 : -1); }
+    else { this._delta(fmtTime(t), 'neutral', 2.8); this.audio.cp(0); }
+  }
   _finish(t) {
     const P = this.physics; this.state = 'finished'; this.finalTime = t; this.ghost.record(t, P.pos, P.quat);
+    this.splits.push(t);
     const old = this.pb, isPB = !old || t < old.time;
+    this.lastRun = { frames: this.ghost.frames.slice(), time: t, isPB };
     const $ = this.$;
     $('ftTime').textContent = fmtTime(t);
     if (old) { const d = t - old.time; $('ftDelta').textContent = fmtDelta(d); $('ftDelta').style.color = d <= 0 ? 'var(--good)' : 'var(--bad)'; }
@@ -331,7 +366,7 @@ export class GameController {
     $('ftTitle').textContent = isPB ? (old ? 'NEW PERSONAL BEST' : 'FIRST FINISH · PB SET') : 'FINISH';
     if (isPB) {
       this.pb = { time: t, splits: this.splits.slice(), ghost: this.ghost.frames.slice(), date: Date.now() };
-      if (!Store.set('apex.pb.' + this.trackId, this.pb)) this._msg('Could not save PB (storage full)', 2.5);
+      if (!Store.set(this._pbKey(), this.pb)) this._msg('Could not save PB (storage full)', 2.5);
       this.ghost.setPlayback(this.pb.ghost);
     }
     $('ftPb').textContent = 'Personal best ' + fmtTime(this.pb.time) + (this.touchMode ? '' : ' · press R to retry');
@@ -341,8 +376,68 @@ export class GameController {
       fm.innerHTML = (md ? `<b class="m-${md}">${md.toUpperCase()} MEDAL</b>` : '<b>NO MEDAL</b>') + (nextM ? ` · ${nextM} ${fmtTime(this.medals[nextM])}` : '');
     } else fm.textContent = '';
     this._showPbLine();
+    if (this.lapTimes.length > 1) {
+      const best = Math.min(...this.lapTimes);
+      $('ftLaps').innerHTML = this.lapTimes.map((lt, i) => `<span class="${lt === best ? 'best' : ''}">L${i + 1} ${fmtTime(lt)}</span>`).join('');
+    } else $('ftLaps').innerHTML = '';
     this._delta(old ? fmtDelta(t - old.time) : fmtTime(t), old ? (t <= old.time ? 'good' : 'bad') : 'neutral', 4);
     this.el.finish.classList.remove('hidden'); this.audio.fanfare(isPB);
+  }
+
+  /* ---------- replay ---------- */
+  startReplay() {
+    if (!this.lastRun || this.lastRun.frames.length < 16) return;
+    this.state = 'replay';
+    this.rp = { t: 0, rec: new GhostRecorder(), spin: 0, prev: new THREE.Vector3(), cam: null, camT: 0, chaseT: 0, look: new THREE.Vector3(), first: true };
+    this.rp.rec.setPlayback(this.lastRun.frames);
+    if (!this._cams) this._cams = this._buildCams();
+    this.el.finish.classList.add('hidden'); this.$('replayBar').classList.remove('hidden');
+    this._delta('', null, 0); this._msg('');
+  }
+  endReplay() {
+    if (this.state !== 'replay') return;
+    this.state = 'finished'; this.$('replayBar').classList.add('hidden'); this.el.finish.classList.remove('hidden'); this.snapCam = true;
+    const P = this.physics; _pos.copy(P.pos); _quat.copy(P.quat);
+  }
+  // Trackside TV camera positions: beside the road every couple of blocks, alternating sides, a few metres up.
+  _buildCams() {
+    const cams = [], rnd = mulberry32(7);
+    this.track.blocks.forEach((b, i) => {
+      if (i % 2) return;
+      const sg = (i / 2) % 2 ? 1 : -1, t = b.isPath ? 0.5 : 0.5;
+      let x, y, z;
+      if (b.isPath) { const f = b.pathFrame(b.len * 0.5, 0, {}); [x, y, z] = [f.p[0], b.by + (b.isLoop ? 4 : 2), f.p[2]]; const [ox, oz] = b.vecToWorld(sg * (b.isLoop ? 26 : 22), -8); x += ox; z += oz; }
+      else { const [lx, lz] = b.pointAt(t, sg * (HALF_W + 7 + rnd() * 6)); [x, z] = b.toWorld(lx, lz); y = b.by + b.heightL(lx, lz) + 2.5 + rnd() * 6; }
+      cams.push(new THREE.Vector3(x, Math.max(y, GROUND_Y + 1.5), z));
+    });
+    return cams;
+  }
+  _replayPose(dt) {
+    const rp = this.rp; rp.t += dt;
+    if (rp.t > this.lastRun.time + 1.2) { this.endReplay(); return 0; }
+    rp.rec.sample(rp.t, _pos, _quat);
+    const d = rp.first ? 0 : _pos.distanceTo(rp.prev); rp.first = false; rp.prev.copy(_pos);
+    const sp = dt > 0 ? d / dt : 0; rp.spin = (rp.spin + d / 0.37) % (Math.PI * 2);
+    rp.speed = lerp(rp.speed || 0, sp, 0.2);
+    return rp.speed;
+  }
+  _replayCamera(dt) {
+    const rp = this.rp, cam = this.camera;
+    rp.camT += dt; rp.chaseT -= dt;
+    let best = null, bd = Infinity;
+    for (const c of this._cams) { const dd = c.distanceTo(_pos); if (dd < bd) { bd = dd; best = c; } }
+    const curD = rp.cam ? rp.cam.distanceTo(_pos) : Infinity;
+    if (rp.chaseT <= 0 && (curD > 75 || (rp.camT > 3.5 && best !== rp.cam && bd < curD * 0.8))) {
+      if (bd > 75 || Math.random() < 0.18) { rp.cam = null; rp.chaseT = 2.5; } else rp.cam = best;
+      rp.camT = 0; this.snapCam = true;
+    }
+    if (!rp.cam) { this._camera(dt); return; }
+    cam.position.copy(rp.cam);
+    if (this.snapCam) rp.look.copy(_pos); else rp.look.lerp(_pos, 1 - Math.exp(-10 * dt));
+    cam.up.set(0, 1, 0); cam.lookAt(rp.look.x, rp.look.y + 0.8, rp.look.z);
+    const dist = Math.max(4, rp.cam.distanceTo(_pos)), fov = clamp(2 * Math.atan(6 / dist) * 180 / Math.PI * 1.25, 12, 62);
+    cam.fov = this.snapCam ? fov : lerp(cam.fov, fov, 1 - Math.exp(-6 * dt)); cam.updateProjectionMatrix();
+    this.sky.position.copy(cam.position); this.snapCam = false;
   }
 
   /* ---------- HUD helpers ---------- */
@@ -362,12 +457,14 @@ export class GameController {
     this.render(dt, this.acc / DT);
   }
   render(dt, alpha) {
-    const P = this.physics, T = this.tuning, active = this.state === 'running' || this.state === 'finished';
+    const P = this.physics, T = this.tuning, active = this.state === 'running' || this.state === 'finished', replay = this.state === 'replay';
     if (!active) alpha = 0;
-    _pos.lerpVectors(P.prevPos, P.pos, alpha); _quat.slerpQuaternions(P.prevQuat, P.quat, alpha);
+    let speed = P.vel.length();
+    if (replay) speed = this._replayPose(dt);
+    else { _pos.lerpVectors(P.prevPos, P.pos, alpha); _quat.slerpQuaternions(P.prevQuat, P.quat, alpha); }
     const car = this.car; car.root.position.copy(_pos); car.root.quaternion.copy(_quat);
-    for (const w of car.wheels) { w.mesh.rotation.x = P.wheelSpin; if (w.front) w.pivot.rotation.y = -P.steerS * 0.42; }
-    car.brakeMat.emissiveIntensity = P.braking ? 2.6 : 0.22;
+    for (const w of car.wheels) { w.mesh.rotation.x = replay ? this.rp.spin : P.wheelSpin; if (w.front) w.pivot.rotation.y = replay ? 0 : -P.steerS * 0.42; }
+    car.brakeMat.emissiveIntensity = !replay && P.braking ? 2.6 : 0.22;
     const g = this.track.query(_pos.x, _pos.z, _pos.y + 0.3, 0.3);
     if (g) {
       const hgt = Math.max(0, _pos.y - g.h);
@@ -378,22 +475,24 @@ export class GameController {
     } else this.shadow.visible = false;
     // ghost
     const gc = this.ghostCar.root;
-    if (this.ghostOn && this.ghost.playback && this.state !== 'intro') {
-      const gt = active ? (this.raceTicks + alpha) * DT : 0;
+    if (this.ghostOn && this.ghost.playback && this.state !== 'intro' && !(replay && this.lastRun.isPB)) {
+      const gt = replay ? this.rp.t : active ? (this.raceTicks + alpha) * DT : 0;
       if (this.ghost.sample(gt, _gp, _gq)) { gc.visible = true; gc.position.copy(_gp); gc.quaternion.copy(_gq); } else gc.visible = false;
     } else gc.visible = false;
-    this._camera(dt);
+    if (replay) this._replayCamera(dt); else this._camera(dt);
+    this.A.T.turbo.offset.y = (this.A.T.turbo.offset.y - dt * 2.6) % 1;
     this.A.T.boost.offset.y = (this.A.T.boost.offset.y - dt * 1.6) % 1;
     // HUD
-    const raceT = this.state === 'running' ? (this.raceTicks + alpha) * DT : this.state === 'finished' ? this.finalTime : 0;
+    const raceT = replay ? Math.min(this.rp.t, this.lastRun.time) : this.state === 'running' ? (this.raceTicks + alpha) * DT : this.state === 'finished' ? this.finalTime : 0;
     this._set(this.el.timer, fmtTime(raceT));
-    this._set(this.el.cp, `CP ${this.nextCp}/${this.track.cpCount}`);
-    this._set(this.el.spd, String(Math.round(P.vel.length() * 3.6)));
-    this.el.boost.style.width = (Math.min(1, P.boostT / 1.1) * 100).toFixed(0) + '%';
+    this._set(this.el.cp, (this.track.closed ? `LAP ${Math.min(this.lap, this.laps)}/${this.laps} · ` : '') + `CP ${this.nextCp}/${this.track.cpCount}`);
+    this._set(this.el.spd, String(Math.round(speed * 3.6)));
+    this.el.boost.style.width = (replay ? 0 : Math.min(1, P.boostT / 1.6) * 100).toFixed(0) + '%';
     if (this.deltaT > 0) { this.deltaT -= dt; if (this.deltaT <= 0) this.el.delta.classList.remove('show'); }
     if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) this.el.msg.textContent = ''; }
     if (this.countT > 0 && this.state !== 'countdown') { this.countT -= dt; if (this.countT <= 0) this._count(''); }
-    this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
+    if (replay) this.audio.update(speed / T.maxSpeed, speed > 5 ? 1 : 0, 0, true, true);
+    else this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
     this.renderer.render(this.scene, this.camera);
   }
   _camera(dt) {
@@ -401,9 +500,10 @@ export class GameController {
     const spN = clamp(P.vel.length() / T.maxSpeed, 0, 1.4);
     const dist = (close ? 6.4 : 10.5) + spN * 1.2, height = close ? 2.3 : 4.1;
     _fwd.set(0, 0, 1).applyQuaternion(_quat); _fwd.y = 0;
+    if (P.path && P.path.b.isLoop) _fwd.set(P.path.b.s, 0, P.path.b.c); // keep the camera steady through loops
     if (_fwd.lengthSq() < 1e-4) _fwd.set(Math.sin(P.yaw), 0, Math.cos(P.yaw)); _fwd.normalize();
     const hs = Math.hypot(P.vel.x, P.vel.z);
-    if (hs > 8 && P.vf > 0) { _vd.set(P.vel.x, 0, P.vel.z).normalize(); _fwd.lerp(_vd, 0.35).normalize(); }
+    if (hs > 8 && P.vf > 0 && !(P.path && P.path.b.isLoop)) { _vd.set(P.vel.x, 0, P.vel.z).normalize(); _fwd.lerp(_vd, 0.35).normalize(); }
     if (this.snapCam) this.camFwd.copy(_fwd); else this.camFwd.lerp(_fwd, 1 - Math.exp(-5 * dt)).normalize();
     _off.copy(this.camFwd).multiplyScalar(-dist);
     if (this.snapCam) { this.camOffset.copy(_off); this.camY = _pos.y + height; }
@@ -411,7 +511,19 @@ export class GameController {
     this.camY = Math.max(this.camY, _pos.y + 0.9);
     cam.position.set(_pos.x + this.camOffset.x, this.camY, _pos.z + this.camOffset.z);
     _tgt.set(_pos.x + this.camFwd.x * 3, _pos.y + 1.0, _pos.z + this.camFwd.z * 3);
-    cam.up.set(0, 1, 0); cam.lookAt(_tgt);
+    // When the car tilts far from upright (loops, wall-rides) blend into a chase camera locked to the car's own frame.
+    _cu.set(0, 1, 0).applyQuaternion(_quat);
+    const k = clamp((0.8 - _cu.y) / 0.5, 0, 1);
+    this.camK = this.snapCam ? k : lerp(this.camK || 0, k, 1 - Math.exp(-6 * dt));
+    _upv.set(0, 1, 0);
+    if (this.camK > 0.001) {
+      _cf.set(0, 0, 1).applyQuaternion(_quat);
+      _cp.copy(_pos).addScaledVector(_cf, -dist).addScaledVector(_cu, height);
+      cam.position.lerp(_cp, this.camK);
+      _cp.copy(_pos).addScaledVector(_cf, 3).addScaledVector(_cu, 1.0); _tgt.lerp(_cp, this.camK);
+      _upv.lerp(_cu, this.camK).normalize();
+    }
+    cam.up.copy(_upv); cam.lookAt(_tgt);
     const rollT = clamp(P.vl * 0.007, -0.1, 0.1);
     this.camRoll = this.snapCam ? rollT : lerp(this.camRoll, rollT, 1 - Math.exp(-4 * dt));
     cam.rotateZ(this.camRoll);

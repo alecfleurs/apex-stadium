@@ -6,7 +6,10 @@ Play: https://alecfleurs.github.io/apex-stadium/
 
 ## Features
 - Arcade surface-snapping physics on a fixed 60 Hz step: drift, banked curves, boost pads, air control
-- Two built-in tracks plus a **seeded track generator** (easy / medium / hard, short / medium / long). Same seed gives the same track; every generated track is test-driven by the autopilot before you get it
+- Three built-in tracks (two circuits, one sprint) plus a **seeded track generator** (easy / medium / hard, short / medium / long). Same seed gives the same track; every generated track is test-driven by the autopilot before you get it
+- Loops (need ~110 km/h at entry or you fall off the top), wall-rides (slide down if slow), dirt surfaces, boost and turbo pads
+- Lap mode on closed circuits (1 / 3 / 5 laps, records kept per lap count), lap times on the finish screen
+- Replay of your last run with trackside TV cameras and your PB ghost alongside
 - Ghost of your personal best, checkpoint split deltas, millisecond timing
 - Medals (Author / Gold / Silver / Bronze) from the autopilot's time on default tuning
 - Track codes: export / import any track as Base64 (raw JSON also accepted)
@@ -22,7 +25,7 @@ W/↑ gas · S/↓ brake (+steer to drift) · A/D steer · R restart · Enter re
   { "type": "curve_right", "gridPos": [0, 0, 1], "rotation": 0, "size": 2 }
 ]}
 ```
-Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, checkpoint, start, finish`. One cell is 20 m, one level is 4 m. Curves take an optional `size` (1-4 cells, size ≥ 2 is banked). Built-in tracks live in `src/tracks/`.
+Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, checkpoint, start, finish, loop_left, loop_right, wallride_left, wallride_right`. One cell is 20 m, one level is 4 m. Curves take an optional `size` (1-4 cells, size ≥ 2 is banked). Any flat block can take `"surface": "dirt"`. Loops are 2 cells long and exit one cell to the side; wall-rides turn like a size-2 curve. A track whose last block leads back into the start is a circuit: the start line becomes the lap line, `finish` is optional and the top-level `laps` sets the default lap count. Built-in tracks live in `src/tracks/`.
 
 ## Code layout
 | File | Role |
@@ -31,7 +34,7 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, checkpoint
 | `src/PhysicsEngine.js` | car physics |
 | `src/TrackBuilder.js`, `src/Block.js` | track loading, meshes, surface queries |
 | `src/TrackGenerator.js` | seeded procedural tracks |
-| `src/Autopilot.js` | robot driver for validation and medal times |
+| `src/Autopilot.js` | robot driver for validation, medal times and debug recordings |
 | `src/GhostRecorder.js`, `src/AudioEngine.js`, `src/InputManager.js` | ghosts, Web Audio synth, input |
 
 ## Develop

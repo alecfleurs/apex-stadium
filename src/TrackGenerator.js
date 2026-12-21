@@ -8,9 +8,9 @@ import { runAutopilot } from './Autopilot.js';
    only tracks it can finish are accepted, and its time becomes the Author medal. */
 
 export const GEN_DIFFICULTIES = {
-  easy:   { label: 'Easy',   sizes: [[2, 4], [3, 5]],          w: { run: 5, curve: 5, boost: 2, jump: 1.2, bigdrop: 0,   climb: 1,   descend: 1,   hairpin: 0,   chicane: 0 } },
-  medium: { label: 'Medium', sizes: [[1, 3], [2, 4], [3, 3]],  w: { run: 4, curve: 6, boost: 2, jump: 1.6, bigdrop: 0.8, climb: 1.4, descend: 1.2, hairpin: 0.8, chicane: 0.5 } },
-  hard:   { label: 'Hard',   sizes: [[1, 6], [2, 3], [3, 1]],  w: { run: 3, curve: 7, boost: 2, jump: 2,   bigdrop: 1.4, climb: 1.6, descend: 1.4, hairpin: 1.4, chicane: 1.2 } }
+  easy:   { label: 'Easy',   sizes: [[2, 4], [3, 5]],          w: { run: 5, curve: 5, boost: 2, jump: 1.2, bigdrop: 0,   climb: 1,   descend: 1,   hairpin: 0,   chicane: 0,   loop: 0.5, wallride: 0.6, turbo: 0.6, dirt: 0.7 } },
+  medium: { label: 'Medium', sizes: [[1, 3], [2, 4], [3, 3]],  w: { run: 4, curve: 6, boost: 2, jump: 1.6, bigdrop: 0.8, climb: 1.4, descend: 1.2, hairpin: 0.8, chicane: 0.5, loop: 0.9, wallride: 0.9, turbo: 1,   dirt: 1.2 } },
+  hard:   { label: 'Hard',   sizes: [[1, 6], [2, 3], [3, 1]],  w: { run: 3, curve: 7, boost: 2, jump: 2,   bigdrop: 1.4, climb: 1.6, descend: 1.4, hairpin: 1.4, chicane: 1.2, loop: 1.2, wallride: 1.2, turbo: 1.3, dirt: 1.5 } }
 };
 export const GEN_LENGTHS = { short: { label: 'Short', blocks: 26, cps: 2 }, medium: { label: 'Medium', blocks: 40, cps: 3 }, long: { label: 'Long', blocks: 58, cps: 4 } };
 const MAX_LEVEL = 3;
@@ -22,9 +22,11 @@ export function randomSeed() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let
 /* Apply one token to a turtle state. Returns the blocks and the cells they reserve. */
 function applyToken(st, tok, out) {
   const [fx, fz] = DIRS[st.d];
-  const put = (type, extra) => out.blocks.push(Object.assign({ type, gridPos: [st.x, st.y, st.z], rotation: st.d * 90 }, extra || {}));
+  let surface = null;
+  if (tok.length > 1 && tok.endsWith('d')) { surface = 'dirt'; tok = tok.slice(0, -1); } // e.g. "Sd", "R2d" = dirt surface
+  const put = (type, extra) => out.blocks.push(Object.assign({ type, gridPos: [st.x, st.y, st.z], rotation: st.d * 90 }, extra || {}, surface ? { surface } : {}));
   const reserve = (x, z, lo, hi) => out.cells.push({ x, z, lo, hi });
-  const simple = { ST: 'start', S: 'straight', B: 'boost', C: 'checkpoint', F: 'finish', L: 'straight' };
+  const simple = { ST: 'start', S: 'straight', B: 'boost', T: 'turbo', C: 'checkpoint', F: 'finish', L: 'straight' };
   if (simple[tok]) {
     put(simple[tok]);
     // 'L' = landing straight: keeps the air above it clear for the jump arriving over it
@@ -33,6 +35,17 @@ function applyToken(st, tok, out) {
   } else if (tok === 'U') { put('ramp_up'); reserve(st.x, st.z, st.y, st.y + 1); st.x += fx; st.z += fz; st.y++; }
   else if (tok === 'D') { put('ramp_down'); reserve(st.x, st.z, st.y - 1, st.y); st.x += fx; st.z += fz; st.y--; }
   else if (tok === 'v') st.y--;
+  else if (tok === 'OR' || tok === 'OL') { // loop: two cells long, exits one cell to the side, same heading
+    const right = tok === 'OR', sx = right ? -fz : fz, sz = right ? fx : -fx;
+    put(right ? 'loop_right' : 'loop_left');
+    for (let a = 0; a < 2; a++) for (let j = 0; j < 2; j++) reserve(st.x + sx * a + fx * j, st.z + sz * a + fz * j, st.y, st.y + 5);
+    st.x += fx * 2 + sx; st.z += fz * 2 + sz;
+  } else if (tok === 'WR' || tok === 'WL') { // wall-ride: turns like a size-2 curve
+    const right = tok === 'WR', sx = right ? -fz : fz, sz = right ? fx : -fx;
+    put(right ? 'wallride_right' : 'wallride_left');
+    for (let a = 0; a < 2; a++) for (let j = 0; j < 2; j++) reserve(st.x + sx * a + fx * j, st.z + sz * a + fz * j, st.y, st.y + 4);
+    st.x += fx + sx * 2; st.z += fz + sz * 2; st.d = right ? (st.d + 3) % 4 : (st.d + 1) % 4;
+  }
   else if (/^[RL]\d$/.test(tok)) {
     const n = +tok[1], right = tok[0] === 'R';
     put(right ? 'curve_right' : 'curve_left', { size: n });
@@ -40,6 +53,15 @@ function applyToken(st, tok, out) {
     for (let a = 0; a < n; a++) for (let j = 0; j < n; j++) reserve(st.x + sx * a + fx * j, st.z + sz * a + fz * j, st.y, st.y + (n >= 2 ? 1 : 0));
     st.x += fx * (n - 1) + sx * n; st.z += fz * (n - 1) + sz * n; st.d = right ? (st.d + 3) % 4 : (st.d + 1) % 4;
   } else throw new Error('bad token ' + tok);
+}
+
+/* Compile a path-notation string into a track definition (used for built-in tracks and tests).
+   ST start · S straight · B boost · T turbo · C checkpoint · F finish · U/D ramp up/down · v drop a level
+   Rn/Ln curve size n · OR/OL loop · WR/WL wall-ride · suffix d = dirt surface (Sd, R2d). */
+export function compileTokens(name, prog, extra = {}) {
+  const st = { x: 0, y: 0, z: 0, d: 0 }, out = { blocks: [], cells: [] };
+  for (const t of prog.trim().split(/\s+/)) applyToken(st, t, out);
+  return { name, ...extra, blocks: out.blocks };
 }
 
 class Occupancy {
@@ -70,6 +92,10 @@ function candidates(rng, st, diff, prev, sinceCurve) {
   if (st.y < MAX_LEVEL) opts.push(['climb', W.climb, () => (st.y < MAX_LEVEL - 1 && rng() < 0.4 ? ['U', 'U', 'S'] : ['U', 'S'])]);
   if (st.y >= 1) opts.push(['descend', W.descend, () => ['D', 'S']]);
   if (W.hairpin) opts.push(['hairpin', W.hairpin * turnBias, () => { const s = side(); return ['S', s + '1', 'S', s + '1', 'S']; }]);
+  opts.push(['loop', W.loop, () => ['S', 'B', 'S', side() === 'R' ? 'OR' : 'OL', 'S']]);
+  opts.push(['wallride', W.wallride * turnBias, () => ['S', side() === 'R' ? 'WR' : 'WL', 'S']]);
+  opts.push(['turbo', W.turbo, () => ['S', 'T', 'S', 'S', 'S']]);
+  opts.push(['dirt', W.dirt, () => { const n = curveSize(); return ['Sd', 'Sd', side() + n + 'd', 'Sd']; }]);
   if (W.chicane) opts.push(['chicane', W.chicane * turnBias, () => { const s = side(); return [s + '1', (s === 'R' ? 'L' : 'R') + '1', 'S']; }]);
   const order = [];
   while (opts.length) { const tot = opts.reduce((a, o) => a + o[1], 0); let r = rng() * tot, i = 0; for (; i < opts.length - 1; i++) if ((r -= opts[i][1]) <= 0) break; order.push(opts.splice(i, 1)[0]); }
@@ -92,7 +118,7 @@ function layout(rng, diff, len) {
   const occ = new Occupancy(), blocks = [];
   const start = tryPlace(occ, { x: 0, y: 0, z: 0, d: 0 }, ['ST', 'S', 'S']);
   start.out.cells.forEach(c => occ.add(c)); blocks.push(...start.out.blocks);
-  const sinceCurve = () => { let n = 0; for (let i = blocks.length - 1; i >= 0 && !blocks[i].type.startsWith('curve'); i--) n++; return n; };
+  const sinceCurve = () => { let n = 0; for (let i = blocks.length - 1; i >= 0 && !/^(curve|wallride)/.test(blocks[i].type); i--) n++; return n; };
   const minCurves = Math.floor(len.blocks / 9);
   const frame = (st, prev) => ({ st, opts: candidates(rng, st, diff, prev, sinceCurve()), placed: null });
   const stack = [frame(start.st, 'run')];
@@ -110,7 +136,7 @@ function layout(rng, diff, len) {
     }
     if (!fr.placed) { stack.pop(); continue; }
     if (blocks.length >= len.blocks) {
-      if (blocks.filter(b => b.type.startsWith('curve')).length < minCurves) return null;
+      if (blocks.filter(b => /^(curve|wallride)/.test(b.type)).length < minCurves) return null;
       const fin = tryPlace(occ, fr.placed.st, ['S', 'S', 'F', 'S', 'S']);
       if (fin) { blocks.push(...fin.out.blocks); return blocks; }
       continue; // undo this piece and try the next option

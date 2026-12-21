@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HALF_W, CAR_HALF, UP, clamp } from './constants.js';
+import { CAR_HALF, HALF_W, UP, PAD_TYPES, clamp } from './constants.js';
 
 /* ===================== PhysicsEngine ===================== */
 const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _rh = new THREE.Vector3(), _g = new THREE.Vector3(), _l = new THREE.Vector3();
@@ -13,7 +13,7 @@ export class PhysicsEngine {
     this.yaw = 0; this.wheelSpin = 0; this.events = { boost: false, wall: 0, land: 0 };
     this._clearDyn();
   }
-  _clearDyn() { this.steerS = 0; this.drifting = false; this.driftT = 0; this.boostT = 0; this.onBoost = false; this.airPitch = 0; this.vf = 0; this.vl = 0; this.slip = 0; this.braking = false; this.grounded = true; this.groundBlock = null; }
+  _clearDyn() { this.path = null; this.boostMul = 1; this.onDirt = false; this.steerS = 0; this.drifting = false; this.driftT = 0; this.boostT = 0; this.onBoost = false; this.airPitch = 0; this.vf = 0; this.vl = 0; this.slip = 0; this.braking = false; this.grounded = true; this.groundBlock = null; }
   reset(pos, yaw) {
     this._clearDyn(); this.pos.copy(pos); this.vel.set(0, 0, 0); this.yaw = yaw;
     const g = this.track.query(pos.x, pos.z, pos.y + 0.5, 1.5);
@@ -22,30 +22,37 @@ export class PhysicsEngine {
   }
   step(inp, dt) {
     this.prevPos.copy(this.pos); this.prevQuat.copy(this.quat);
-    const ev = this.events; ev.boost = false; ev.wall = 0; ev.land = 0;
+    const ev = this.events; ev.boost = false; ev.wall = 0; ev.land = 0; ev.fall = false;
     const rate = this.grounded ? 6.5 : 9;
     this.steerS += clamp(clamp(inp.steer, -1, 1) - this.steerS, -rate * dt, rate * dt);
     const th = inp.throttle ? 1 : 0, br = inp.brake ? 1 : 0;
-    if (this.grounded) this._driveGround(th, br, dt); else this._driveAir(th, br, dt);
-    this.pos.addScaledVector(this.vel, dt);
-    if (this.grounded) this._walls();
-    this._resolveSurface();
-    const onB = this.grounded && this.groundBlock && this.groundBlock.type === 'boost';
-    if (onB) { if (!this.onBoost) ev.boost = true; this.boostT = 1.1; } else this.boostT = Math.max(0, this.boostT - dt);
-    this.onBoost = !!onB;
-    this._orient(dt, false);
+    if (this.path) { this._stepPath(th, br, dt); }
+    else {
+      if (this.grounded) this._driveGround(th, br, dt); else this._driveAir(th, br, dt);
+      this.pos.addScaledVector(this.vel, dt);
+      if (!(this.grounded && this._tryEnterPath())) {
+        if (this.grounded) this._walls();
+        this._resolveSurface();
+      }
+    }
+    const pad = this.grounded && !this.path && this.groundBlock && PAD_TYPES[this.groundBlock.type];
+    if (pad) { if (this.onBoost !== this.groundBlock.type) ev.boost = this.groundBlock.type; this.boostT = pad.time; this.boostMul = pad.mul; }
+    else { this.boostT = Math.max(0, this.boostT - dt); if (this.boostT === 0) this.boostMul = 1; }
+    this.onBoost = pad ? this.groundBlock.type : false;
+    if (this.path) this._orientPath(dt); else this._orient(dt, false);
     this.wheelSpin = (this.wheelSpin + this.vf / 0.37 * dt) % (Math.PI * 2);
   }
   _driveGround(th, br, dt) {
-    const T = this.tuning, n = this.groundN, grass = !this.groundBlock;
+    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt';
+    this.onDirt = dirt;
     _f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); _f.addScaledVector(n, -_f.dot(n)).normalize();
     _r.crossVectors(_f, n).normalize();
     let vf = this.vel.dot(_f), vl = this.vel.dot(_r);
-    const sp = Math.abs(vf), maxS = T.maxSpeed * (grass ? 0.4 : 1);
+    const sp = Math.abs(vf), maxS = T.maxSpeed * (grass ? 0.4 : dirt ? 0.82 : 1);
     let ax = 0; this.braking = false;
     if (th && !(br && vf <= 0.5)) {
       if (vf < -0.5) ax += T.brake;
-      else if (vf < maxS) { const r = vf / maxS; ax += T.accel * (1 - r * r) * (grass ? 0.5 : 1); }
+      else if (vf < maxS) { const r = vf / maxS; ax += T.accel * (1 - r * r) * (grass ? 0.5 : dirt ? 0.85 : 1); }
     }
     if (br) {
       if (vf > 0.5) { ax -= T.brake * (this.drifting ? 0.3 : 1); this.braking = true; }
@@ -53,7 +60,7 @@ export class PhysicsEngine {
     }
     if (!th && !br) ax -= Math.sign(vf) * Math.min(sp / dt, 3 + sp * 0.04);
     if (grass) ax -= vf * 0.9;
-    if (this.boostT > 0 && !grass && vf < maxS * 1.45) ax += T.boostForce;
+    if (this.boostT > 0 && !grass && vf < maxS * (1.25 + 0.2 * this.boostMul)) ax += T.boostForce * this.boostMul;
     if (vf > maxS && this.boostT <= 0) ax -= (vf - maxS) * 0.8;
     vf += ax * dt;
     // steering
@@ -70,7 +77,7 @@ export class PhysicsEngine {
     }
     this.yaw += dyaw;
     // drift state
-    if (!this.drifting && br && Math.abs(this.steerS) > 0.35 && vf > 16 && !grass) { this.drifting = true; this.driftT = 0; }
+    if (!this.drifting && br && Math.abs(this.steerS) > 0.35 && vf > (dirt ? 10 : 16) && !grass) { this.drifting = true; this.driftT = 0; }
     if (this.drifting) {
       const ending = Math.abs(this.steerS) < 0.15 || vf < 10 || (Math.abs(vl) < 1.2 && !br);
       this.driftT = ending ? this.driftT + dt : 0;
@@ -78,13 +85,85 @@ export class PhysicsEngine {
     }
     // lateral grip
     const df = 1 + T.downforce * 0.5 * Math.min(1.5, sp / T.maxSpeed);
-    const grip = (this.drifting ? T.driftGrip : T.grip) * df * (grass ? 0.45 : 1);
+    const grip = (this.drifting ? T.driftGrip : T.grip) * df * (grass ? 0.45 : dirt ? 0.42 : 1);
     const vlN = vl * Math.exp(-grip * dt);
     if (sp > 2) vf += Math.sign(vf) * (Math.abs(vl) - Math.abs(vlN)) * (this.drifting ? 0.35 : 0.6);
     vl = vlN;
     this.vf = vf; this.vl = vl; this.slip = Math.abs(vl);
     this.vel.copy(_f).multiplyScalar(vf).addScaledVector(_r, vl);
     _g.set(0, -T.gravity, 0); _g.addScaledVector(n, -_g.dot(n)); this.vel.addScaledVector(_g, dt);
+  }
+  /* ---------- path blocks (loops, wall-rides) ---------- */
+  _tryEnterPath() {
+    const p = this.pos, q = this.prevPos;
+    for (const b of this.track.blocksAt(p.x, p.z)) {
+      if (!b.isPath || Math.abs(p.y - b.by) > 1.5) continue;
+      const [lx, lz] = b.toLocal(p.x, p.z), [, plz] = b.toLocal(q.x, q.z);
+      if (!(plz < -10 && lz >= -10 && Math.abs(lx) <= HALF_W)) continue;
+      const v = this.vel.x * b.s + this.vel.z * b.c;
+      if (v <= 0) continue;
+      this.path = { b, d: lz + 10, off: clamp(-lx, -(HALF_W - CAR_HALF), HALF_W - CAR_HALF), voff: 0, v, f: {} };
+      this.grounded = true; this.groundBlock = null; this.drifting = false;
+      this._pathPose();
+      return true;
+    }
+    return false;
+  }
+  _pathPose() {
+    const P = this.path, f = P.b.pathFrame(clamp(P.d, 0.3, P.b.len - 0.3), P.off, P.f);
+    this.pos.set(f.p[0], f.p[1], f.p[2]);
+    this.vel.set(f.T[0] * P.v + f.C[0] * P.voff, f.T[1] * P.v + f.C[1] * P.voff, f.T[2] * P.v + f.C[2] * P.voff);
+    this.groundN.set(f.n[0], f.n[1], f.n[2]);
+    return f;
+  }
+  _stepPath(th, br, dt) {
+    const T = this.tuning, P = this.path, b = P.b, f = b.pathFrame(clamp(P.d, 0.3, b.len - 0.3), P.off, P.f);
+    const g = T.gravity, maxS = T.maxSpeed, lim = HALF_W - CAR_HALF;
+    let a = -g * f.T[1]; // gravity along the path
+    if (th && P.v < maxS) a += T.accel * (1 - (P.v / maxS) ** 2) * (b.isLoop ? 0.25 : 1); // little traction upside down: entry speed matters
+    if (br) a -= T.brake * Math.sign(P.v || 1);
+    if (this.boostT > 0) a += T.boostForce * this.boostMul;
+    if (!th && !br) a -= Math.sign(P.v) * Math.min(Math.abs(P.v) / dt, 2);
+    P.v += a * dt;
+    // normal force per unit mass: curvature presses into the surface, gravity along n pulls off it, downforce helps at speed
+    const kn = f.k[0] * f.n[0] + f.k[1] * f.n[1] + f.k[2] * f.n[2];
+    const N = P.v * P.v * kn + g * f.n[1] + T.downforce * 6 * clamp(P.v / maxS, 0, 1.2);
+    this.braking = !!br; this.vf = P.v;
+    if (N < 0 && b.isLoop) { // too slow at the top of a loop: the car drops off
+      this.vel.set(f.T[0] * P.v + f.C[0] * P.voff, f.T[1] * P.v + f.C[1] * P.voff, f.T[2] * P.v + f.C[2] * P.voff);
+      this.pos.addScaledVector(this.groundN, 0.2);
+      this.path = null; this.grounded = false; this.groundBlock = null; this.events.fall = true;
+      this.yaw = Math.atan2(b.s, b.c);
+      return;
+    }
+    // lateral: gravity slides the car down tilted surfaces, grip (scaled by load) resists, steering nudges
+    P.voff += (-g * f.C[1] + this.steerS * 16) * dt;
+    // wall-rides: grip depends on how hard the car is pressed into the wall, so slow cars slide down
+    P.voff *= Math.exp(-T.grip * 0.6 * clamp(N / g, b.isWall ? 0.05 : 0.15, 2) * dt);
+    P.off += P.voff * dt;
+    if (P.off > lim) { P.off = lim; P.voff = Math.min(0, P.voff); } else if (P.off < -lim) { P.off = -lim; P.voff = Math.max(0, P.voff); }
+    this.slip = Math.abs(P.voff) * 2; this.vl = P.voff;
+    P.d += P.v * dt / Math.max(0.3, f.m);
+    if (P.d >= b.len || P.d <= 0) { // hand over to the next block (or back to the previous one)
+      const end = P.d >= b.len, fe = b.pathFrame(end ? b.len - 0.3 : 0.3, P.off, {});
+      this.pos.set(fe.p[0], fe.p[1], fe.p[2]);
+      this.vel.set(fe.T[0] * P.v, 0, fe.T[2] * P.v);
+      this.yaw = Math.atan2(fe.T[0], fe.T[2]);
+      this.path = null; this.grounded = true;
+      this.pos.addScaledVector(this.vel, dt * 0.5);
+      const gq = this.track.query(this.pos.x, this.pos.z, this.pos.y + 0.5, 1.2);
+      if (gq) { this.pos.y = gq.h; this.groundBlock = gq.block; this.groundN.copy(gq.n); }
+      return;
+    }
+    this._pathPose();
+  }
+  _orientPath(dt) {
+    const f = this.path.f;
+    this.upVis.lerp(this.groundN, 1 - Math.exp(-20 * dt)).normalize();
+    _f.set(f.T[0], f.T[1], f.T[2]); _f.addScaledVector(this.upVis, -_f.dot(this.upVis)).normalize();
+    _l.crossVectors(this.upVis, _f).normalize();
+    _m.makeBasis(_l, this.upVis, _f); this.quat.setFromRotationMatrix(_m);
+    this.airPitch = 0;
   }
   _driveAir(th, br, dt) {
     const T = this.tuning, ac = T.airControl;

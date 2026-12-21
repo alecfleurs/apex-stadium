@@ -16,20 +16,20 @@
 <canvas id="gl"></canvas>
 
 <div id="tl" class="hud">
+  <div class="tlrow">
+    <button class="btn" id="btnRestart" title="Restart (R)"></button>
+    <button class="btn hidden" id="btnLaps" title="Lap count"></button>
+    <button class="btn" id="btnGhost" title="Ghost on/off"></button>
+    <button class="btn" id="btnMute" title="Mute"></button>
+    <button class="btn" id="btnTune" title="Settings and tuning"></button>
+  </div>
   <select id="trackSel" class="sel" aria-label="Track"></select>
-  <button class="btn" id="btnRestart" title="Restart (R)"></button>
-  <button class="btn" id="btnGhost" title="Ghost on/off"></button>
-  <button class="btn" id="btnMute" title="Mute"></button>
-  <button class="btn" id="btnTune" title="Tuning"></button>
-  <button class="btn" id="btnCode" title="Track code"></button>
-  <button class="btn" id="btnCam" title="Camera (C)"></button>
-  <button class="btn" id="btnTouch" title="Touch controls"></button>
 </div>
 
 <div id="tc" class="hud">
   <div id="timer">00:00.000</div>
   <div id="delta"></div>
-  <div id="sub"><span id="cpInfo">CP 0/0</span><span id="pbInfo">PB --:--.---</span></div>
+  <div id="sub"><div id="cpInfo">CP 0/0</div><div id="pbInfo">PB --:--.---</div></div>
 </div>
 
 <div id="speedo" class="hud"><div id="spd">0</div><small>KM/H</small><div id="boostbar"><i id="boostFill"></i></div></div>
@@ -41,12 +41,19 @@
   <div id="ftTime">00:00.000</div>
   <div id="ftDelta"></div>
   <div id="ftMedal"></div>
+  <div id="ftLaps"></div>
   <div id="ftPb"></div>
-  <button class="pill acc" id="ftRetry">Retry (R)</button>
+  <div class="ftbtns"><button class="pill" id="ftReplay">Watch replay</button><button class="pill acc" id="ftRetry">Retry (R)</button></div>
 </div>
 
 <div id="drawer">
-  <div class="dh"><b>Tuning</b><button class="pill" id="tuneReset">Defaults</button><button class="btn" id="tuneClose" title="Close">✕</button></div>
+  <div class="dh"><b>Settings</b><button class="pill" id="tuneReset">Defaults</button><button class="btn" id="tuneClose" title="Close">✕</button></div>
+  <div class="dgrid">
+    <button class="dbtn" id="btnCam"><i></i><span>Camera <small>(C)</small></span></button>
+    <button class="dbtn" id="btnTouch"><i></i><span>Touch controls</span></button>
+    <button class="dbtn" id="btnCode"><i></i><span>Track code</span></button>
+  </div>
+  <div class="dh"><b>Car tuning</b></div>
   <div id="tuneList"></div>
   <p class="note">Changes apply instantly and are saved on this device. Personal bests are stored per track regardless of tuning. Medal times come from a cautious robot driver on default tuning.</p>
   <p class="note" id="appVersion"></p>
@@ -66,6 +73,8 @@
   </div>
 </div>
 
+
+<div id="replayBar" class="hidden"><span class="rec">● REPLAY</span><button class="pill" id="replayExit">Exit replay</button></div>
 
 <div id="genModal" class="modal hidden">
   <div class="card">
