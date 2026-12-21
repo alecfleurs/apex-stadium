@@ -59,6 +59,7 @@ export class AudioEngine {
   count() { this.tone(520, 0.14, { vol: 0.13 }); }
   go() { this.tone(1040, 0.35, { vol: 0.15 }); }
   whoosh(turbo) { this.noise(turbo ? 1.1 : 0.75, 'bandpass', turbo ? 250 : 350, turbo ? 6000 : 4200, turbo ? 0.7 : 0.5, 1.2); this.tone(turbo ? 160 : 220, turbo ? 0.8 : 0.5, { type: 'sawtooth', vol: turbo ? 0.08 : 0.06, slide: turbo ? 1200 : 880 }); }
+  splash() { this.noise(0.9, 'lowpass', 2400, 300, 0.55, 0.8); this.noise(0.5, 'bandpass', 900, 3000, 0.25, 1); }
   thump(k) { this.noise(0.18, 'lowpass', 400, 90, 0.25 + 0.4 * k, 0.7); }
   cp(s) {
     if (s > 0) { this.tone(880, 0.09, { type: 'triangle', vol: 0.16 }); this.tone(1320, 0.16, { type: 'triangle', vol: 0.16, delay: 0.08 }); }

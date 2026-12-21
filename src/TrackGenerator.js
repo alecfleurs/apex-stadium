@@ -24,6 +24,7 @@ function applyToken(st, tok, out) {
   const [fx, fz] = DIRS[st.d];
   let surface = null;
   if (tok.length > 1 && tok.endsWith('d')) { surface = 'dirt'; tok = tok.slice(0, -1); } // e.g. "Sd", "R2d" = dirt surface
+  else if (tok.length > 1 && tok.endsWith('w')) { surface = 'water'; tok = tok.slice(0, -1); } // "Sw" = water puddle
   const put = (type, extra) => out.blocks.push(Object.assign({ type, gridPos: [st.x, st.y, st.z], rotation: st.d * 90 }, extra || {}, surface ? { surface } : {}));
   const reserve = (x, z, lo, hi) => out.cells.push({ x, z, lo, hi });
   const simple = { ST: 'start', S: 'straight', B: 'boost', T: 'turbo', C: 'checkpoint', F: 'finish', L: 'straight' };
@@ -35,6 +36,7 @@ function applyToken(st, tok, out) {
   } else if (tok === 'U') { put('ramp_up'); reserve(st.x, st.z, st.y, st.y + 1); st.x += fx; st.z += fz; st.y++; }
   else if (tok === 'D') { put('ramp_down'); reserve(st.x, st.z, st.y - 1, st.y); st.x += fx; st.z += fz; st.y--; }
   else if (tok === 'v') st.y--;
+  else if (tok === 'G') { reserve(st.x, st.z, st.y - 3, st.y + 2); st.x += fx; st.z += fz; } // open gap (street / water below) kept clear
   else if (tok === 'OR' || tok === 'OL') { // loop: two cells long, exits one cell to the side, same heading
     const right = tok === 'OR', sx = right ? -fz : fz, sz = right ? fx : -fx;
     put(right ? 'loop_right' : 'loop_left');
@@ -57,7 +59,7 @@ function applyToken(st, tok, out) {
 
 /* Compile a path-notation string into a track definition (used for built-in tracks and tests).
    ST start · S straight · B boost · T turbo · C checkpoint · F finish · U/D ramp up/down · v drop a level
-   Rn/Ln curve size n · OR/OL loop · WR/WL wall-ride · suffix d = dirt surface (Sd, R2d). */
+   Rn/Ln curve size n · OR/OL loop · WR/WL wall-ride · G gap cell · suffix d = dirt, w = water (Sd, R2d, Sw). */
 export function compileTokens(name, prog, extra = {}) {
   const st = { x: 0, y: 0, z: 0, d: 0 }, out = { blocks: [], cells: [] };
   for (const t of prog.trim().split(/\s+/)) applyToken(st, t, out);
@@ -78,7 +80,7 @@ function pickWeighted(rng, entries) {
 }
 
 /* Candidate pieces for the current state, in random weighted order. */
-function candidates(rng, st, diff, prev, sinceCurve) {
+function candidates(rng, st, diff, prev, sinceCurve, gaps) {
   const W = diff.w, opts = [];
   const turnBias = 1 + Math.max(0, sinceCurve - 3) / 2; // long straights increasingly want to turn
   const curveSize = () => pickWeighted(rng, diff.sizes);
@@ -87,7 +89,7 @@ function candidates(rng, st, diff, prev, sinceCurve) {
   if (prev !== 'curve') opts.push(['curve', W.curve * turnBias, () => { const n = curveSize(); return [side() + n, 'S']; }]);
   else opts.push(['curve', W.curve * 0.5, () => { const n = curveSize(); return [side() + n, 'S']; }]);
   opts.push(['boost', W.boost, () => ['S', 'B', 'B', 'S', 'S']]);
-  if (st.y < MAX_LEVEL) opts.push(['jump', W.jump, () => ['S', 'S', 'U', 'v', 'L', 'L', 'L', 'L']]);
+  if (st.y < MAX_LEVEL) opts.push(['jump', W.jump, () => gaps ? ['S', 'B', 'S', 'U', 'G', 'v', 'L', 'L', 'L'] : ['S', 'S', 'U', 'v', 'L', 'L', 'L', 'L']]);
   if (st.y >= 1 && st.y < MAX_LEVEL) opts.push(['bigdrop', W.bigdrop, () => ['S', 'U', 'v', 'v', 'L', 'L', 'L', 'L']]);
   if (st.y < MAX_LEVEL) opts.push(['climb', W.climb, () => (st.y < MAX_LEVEL - 1 && rng() < 0.4 ? ['U', 'U', 'S'] : ['U', 'S'])]);
   if (st.y >= 1) opts.push(['descend', W.descend, () => ['D', 'S']]);
@@ -95,6 +97,7 @@ function candidates(rng, st, diff, prev, sinceCurve) {
   opts.push(['loop', W.loop, () => ['S', 'B', 'S', side() === 'R' ? 'OR' : 'OL', 'S']]);
   opts.push(['wallride', W.wallride * turnBias, () => ['S', side() === 'R' ? 'WR' : 'WL', 'S']]);
   opts.push(['turbo', W.turbo, () => ['S', 'T', 'S', 'S', 'S']]);
+  opts.push(['puddle', W.dirt * 0.6, () => ['Sw', 'Sw', 'S']]);
   opts.push(['dirt', W.dirt, () => { const n = curveSize(); return ['Sd', 'Sd', side() + n + 'd', 'Sd']; }]);
   if (W.chicane) opts.push(['chicane', W.chicane * turnBias, () => { const s = side(); return [s + '1', (s === 'R' ? 'L' : 'R') + '1', 'S']; }]);
   const order = [];
@@ -147,7 +150,7 @@ function closeLoop(occ, head, diff) {
   return null;
 }
 
-function layout(rng, diff, len, circuit) {
+function layout(rng, diff, len, circuit, gaps) {
   const occ = new Occupancy(), blocks = [];
   const start = tryPlace(occ, { x: 0, y: 0, z: 0, d: 0 }, ['ST', 'S', 'S']);
   start.out.cells.forEach(c => occ.add(c)); blocks.push(...start.out.blocks);
@@ -157,7 +160,7 @@ function layout(rng, diff, len, circuit) {
   const bodyLen = circuit ? Math.round(len.blocks * 0.55) : len.blocks;
   const sinceCurve = () => { let n = 0; for (let i = blocks.length - 1; i >= 0 && !/^(curve|wallride)/.test(blocks[i].type); i--) n++; return n; };
   const minCurves = Math.floor(len.blocks / 9);
-  const frame = (st, prev) => ({ st, opts: candidates(rng, st, diff, prev, sinceCurve()), placed: null });
+  const frame = (st, prev) => ({ st, opts: candidates(rng, st, diff, prev, sinceCurve(), gaps), placed: null });
   const stack = [frame(start.st, 'run')];
   let budget = 5000;
   // Depth-first: each frame tries its options in order; a dead end pops back and the parent tries its next option.
@@ -210,16 +213,17 @@ function placeCheckpoints(blocks, count) {
 /* Generate a track. Deterministic for a given seed/difficulty/length. */
 export const GEN_TYPES = { sprint: { label: 'Sprint' }, circuit: { label: 'Circuit' } };
 
-export function generateTrack(seed, difficulty = 'medium', length = 'medium', type = 'sprint') {
+export function generateTrack(seed, difficulty = 'medium', length = 'medium', type = 'sprint', theme = 'stadium') {
   const diff = GEN_DIFFICULTIES[difficulty] || GEN_DIFFICULTIES.medium, len = GEN_LENGTHS[length] || GEN_LENGTHS.medium;
   const circuit = type === 'circuit';
-  const base = seedToInt(`${seed}|${difficulty}|${length}` + (circuit ? '|circuit' : ''));
+  const gaps = theme !== 'stadium'; // over streets or water, jumps clear a real gap
+  const base = seedToInt(`${seed}|${difficulty}|${length}` + (circuit ? '|circuit' : '') + (gaps ? '|' + theme : ''));
   for (let attempt = 0; attempt < (circuit ? 80 : 40); attempt++) {
     const rng = mulberry32(base + attempt * 7919);
-    const blocks = layout(rng, diff, len, circuit);
+    const blocks = layout(rng, diff, len, circuit, gaps);
     if (!blocks) continue;
     placeCheckpoints(blocks, len.cps);
-    const def = { name: `${seed} · ${diff.label}`, ...(circuit ? { laps: 3 } : {}), blocks };
+    const def = { name: `${seed} · ${diff.label}`, ...(circuit ? { laps: 3 } : {}), ...(gaps ? { theme } : {}), blocks };
     const run = runAutopilot(def, { maxTime: 180, laps: 1 });
     if (run.ok) return { def, author: run.time, attempt };
   }

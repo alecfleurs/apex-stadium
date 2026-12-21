@@ -20,7 +20,7 @@ describe('built-in tracks', () => {
   });
   it('detects closed circuits', () => {
     const ids = Object.fromEntries(BUILTIN_TRACKS.map(t => [t.id, load(t.def).closed]));
-    expect(ids).toEqual({ 'stadium-loop': true, 'skyline-drop': false, 'velocity-ring': true });
+    expect(ids).toEqual({ 'stadium-loop': true, 'skyline-drop': false, 'velocity-ring': true, 'rooftop-rush': false, 'harbor-bridge': true });
   });
 });
 
@@ -49,6 +49,20 @@ describe('path blocks', () => {
     const r = run('ST WR S S F', 35, 300);
     expect(r.entered).toBe(true); expect(r.P.path).toBe(null); expect(r.exitBlock && r.exitBlock.type).toBe('straight');
     expect(Math.abs(Math.abs(r.P.yaw) - Math.PI / 2)).toBeLessThan(0.3);
+  });
+});
+
+describe('surfaces and traps', () => {
+  it('water puddles slow the car down', () => {
+    const top = prog => { const tr = load(compileTokens('t', prog)), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }); P.reset(new THREE.Vector3(0, 0, 0), 0);
+      for (let i = 0; i < 150; i++) P.step({ throttle: true, brake: false, steer: 0 }, DT); return P.vel.length(); };
+    expect(top('ST Sw Sw Sw Sw Sw Sw Sw Sw F')).toBeLessThan(top('ST S S S S S S S S F') * 0.8);
+  });
+  it('a missed rooftop jump drops below the trap height', () => {
+    const tr = load(compileTokens('t', 'ST U G G G v S S F', { theme: 'rooftop' })), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING });
+    P.reset(new THREE.Vector3(0, 0, 0), 0);
+    for (let i = 0; i < 400; i++) P.step({ throttle: true, brake: false, steer: 0 }, DT);
+    expect(P.pos.y).toBeLessThan(tr.theme.trapBelow);
   });
 });
 
@@ -82,6 +96,13 @@ describe('generator', () => {
   });
   it('sprint and circuit from the same seed differ', () => {
     expect(JSON.stringify(generateTrack('SAME', 'medium', 'short').def.blocks)).not.toBe(JSON.stringify(generateTrack('SAME', 'medium', 'short', 'circuit').def.blocks));
+  });
+  it('builds themed tracks with real gaps the autopilot can clear', () => {
+    for (const [type, theme] of [['sprint', 'rooftop'], ['circuit', 'harbor'], ['sprint', 'harbor']]) {
+      const g = generateTrack('THEME', 'medium', 'medium', type, theme);
+      expect(g.def.theme).toBe(theme);
+      expect(runAutopilot(g.def, { laps: 1 }).ok).toBe(true);
+    }
   });
   it('is deterministic', () => {
     expect(JSON.stringify(generateTrack('SAME', 'hard', 'short').def)).toBe(JSON.stringify(generateTrack('SAME', 'hard', 'short').def));

@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { CELL, ROAD_W, HALF_W, CURB_W, WALL_H, GROUND_Y, UP, BLOCK_TYPES } from './constants.js';
+import { CELL, ROAD_W, HALF_W, CURB_W, WALL_H, GROUND_Y, LEVEL, UP, BLOCK_TYPES } from './constants.js';
+import { THEMES, themeOf } from './themes.js';
 import { labelTexture } from './assets.js';
 import { Block } from './Block.js';
 
 /* ===================== TrackBuilder ===================== */
 export class GeoBuf {
-  constructor() { this.p = []; this.uv = []; this.ix = []; }
+  constructor() { this.p = []; this.uv = []; this.ix = []; this.n = []; }
   grid(nI, nJ, fn) {
     const base = this.p.length / 3;
-    for (let i = 0; i <= nI; i++) for (let j = 0; j <= nJ; j++) { const v = fn(i, j); this.p.push(v[0], v[1], v[2]); this.uv.push(v[3], v[4]); }
+    for (let i = 0; i <= nI; i++) for (let j = 0; j <= nJ; j++) { const v = fn(i, j); this.p.push(v[0], v[1], v[2]); this.uv.push(v[3], v[4]); if (v.length > 5) this.n.push(v[5], v[6], v[7]); }
     for (let i = 0; i < nI; i++) for (let j = 0; j < nJ; j++) { const a = base + i * (nJ + 1) + j, b = a + 1, c = a + nJ + 1, d = c + 1; this.ix.push(a, c, b, b, c, d); }
   }
   quad(p0, p1, p2, p3, us = 1, vs = 1) { this.grid(1, 1, (i, j) => { const q = i ? (j ? p2 : p1) : (j ? p3 : p0); return [q[0], q[1], q[2], i * us, j * vs]; }); }
@@ -25,7 +26,14 @@ export class GeoBuf {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setIndex(this.ix); g.computeVertexNormals(); g.computeBoundingSphere(); return g;
+    g.setIndex(this.ix);
+    // analytic normals (continuous across block seams) when every vertex supplied one
+    if (this.n.length === this.p.length) {
+      // grids run along the track and across it left-to-right, which winds them face-down; flip so the supplied up-normals face the camera
+      for (let i = 0; i < this.ix.length; i += 3) { const t = this.ix[i + 1]; this.ix[i + 1] = this.ix[i + 2]; this.ix[i + 2] = t; }
+      g.setIndex(this.ix); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    } else g.computeVertexNormals();
+    g.computeBoundingSphere(); return g;
   }
 }
 
@@ -38,8 +46,9 @@ export class TrackBuilder {
       if (!b || !BLOCK_TYPES.includes(b.type)) throw new Error(`Block ${i}: unknown type "${b && b.type}".`);
       if (!Array.isArray(b.gridPos) || b.gridPos.length !== 3 || b.gridPos.some(v => !Number.isFinite(v))) throw new Error(`Block ${i}: gridPos must be [x, y, z].`);
       const r = (((b.rotation ?? 0) % 360) + 360) % 360; if (![0, 90, 180, 270].includes(r)) throw new Error(`Block ${i}: rotation must be 0, 90, 180 or 270.`);
-      if (b.surface != null && !['road', 'dirt'].includes(b.surface)) throw new Error(`Block ${i}: surface must be "road" or "dirt".`);
+      if (b.surface != null && !['road', 'dirt', 'water'].includes(b.surface)) throw new Error(`Block ${i}: surface must be "road", "dirt" or "water".`);
     });
+    if (def.theme != null && !THEMES[def.theme]) throw new Error(`Unknown theme "${def.theme}" (use ${Object.keys(THEMES).join(', ')}).`);
     if (def.blocks.filter(b => b.type === 'start').length !== 1) throw new Error('Track needs exactly one start block.');
     if (!def.blocks.some(b => b.type === 'finish') && !TrackBuilder.isClosed(def.blocks.map((b, i) => new Block(b, i)))) throw new Error('Track needs a finish block, or must be a closed circuit (last block leads back into the start).');
   }
@@ -53,7 +62,9 @@ export class TrackBuilder {
   }
   load(def, opts = {}) {
     TrackBuilder.validate(def); this.dispose();
-    this.def = { name: String(def.name || 'Custom Track').slice(0, 40), blocks: def.blocks.map(b => { const o = { type: b.type, gridPos: b.gridPos.map(Math.round), rotation: (((b.rotation || 0) % 360) + 360) % 360 }; if ((b.type === 'curve_left' || b.type === 'curve_right') && b.size > 1) o.size = Math.round(b.size); if (b.surface === 'dirt') o.surface = 'dirt'; return o; }) };
+    this.def = { name: String(def.name || 'Custom Track').slice(0, 40), blocks: def.blocks.map(b => { const o = { type: b.type, gridPos: b.gridPos.map(Math.round), rotation: (((b.rotation || 0) % 360) + 360) % 360 }; if ((b.type === 'curve_left' || b.type === 'curve_right') && b.size > 1) o.size = Math.round(b.size); if (b.surface === 'dirt' || b.surface === 'water') o.surface = b.surface; return o; }) };
+    if (def.theme && def.theme !== 'stadium') this.def.theme = def.theme;
+    this.theme = themeOf(def); this.groundY = this.theme.groundY;
     if (def.laps > 1) this.def.laps = Math.min(9, Math.round(def.laps));
     this.blocks = this.def.blocks.map((b, i) => new Block(b, i));
     this.hash = new Map();
@@ -93,54 +104,88 @@ export class TrackBuilder {
       const h = b.by + b.heightL(lx, lz);
       if (h <= y + stepUp && h > bh) { bh = h; best = b; }
     }
-    if (!best) return GROUND_Y <= y + stepUp ? { h: GROUND_Y, block: null, n: UP } : null;
+    const gy = this.groundY ?? GROUND_Y;
+    if (!best) return gy <= y + stepUp ? { h: gy, block: null, n: UP } : null;
     const e = 0.3, hx = best.hW(x + e, z) - best.hW(x - e, z), hz = best.hW(x, z + e) - best.hW(x, z - e);
     return { h: bh, block: best, n: new THREE.Vector3(-hx / (2 * e), 1, -hz / (2 * e)).normalize() };
   }
   spawn() { const b = this.startBlock, [x, z] = b.toWorld(0, -6); return { pos: new THREE.Vector3(x, b.by, z), yaw: b.ang }; }
   _hasLowerAt(b, x, z) { return this.blocksAt(x, z).some(o => o !== b && o.by + o.minH < b.by + b.minH - 1); }
   _build() {
-    const M = this.A.M, B = { road: new GeoBuf(), dirt: new GeoBuf(), curb: new GeoBuf(), wall: new GeoBuf(), conc: new GeoBuf() };
+    const M = this.A.M, B = { road: new GeoBuf(), dirt: new GeoBuf(), water: new GeoBuf(), curb: new GeoBuf(), wall: new GeoBuf(), conc: new GeoBuf(), building: new GeoBuf(), quay: new GeoBuf(), steel: new GeoBuf() };
+    const gy = this.groundY, theme = this.def.theme || 'stadium';
     for (const b of this.blocks) {
       if (b.isPath) { this._buildPath(b, B); this._decorate(b); continue; }
-      const nT = b.isCurve ? 8 * b.size : 2;
-      const R = b.surface === 'dirt' ? B.dirt : B.road;
+      const nT = b.isCurve ? 16 * b.size : 2;
+      const R = B[b.surface] || B.road;
       const H = (t, off) => { const [lx, lz] = b.pointAt(t, off); return [lx, lz, b.by + b.heightL(lx, lz)]; };
       const bottom = b.by + b.minH - 1.4;
-      R.grid(nT, 2, (i, j) => { const t = i / nT, a = j / 2, [lx, lz, y] = H(t, -HALF_W + a * ROAD_W), [x, z] = b.toWorld(lx, lz); return [x, y, z, a, t * b.len / ROAD_W]; });
+      const surf = (t, off, lift, u, v) => { const [lx, lz, y] = H(t, off), [x, z] = b.toWorld(lx, lz), n = b.normalL(lx, lz); return [x, y + lift, z, u, v, n[0], n[1], n[2]]; };
+      R.grid(nT, 2, (i, j) => surf(i / nT, -HALF_W + j / 2 * ROAD_W, 0, j / 2, i / nT * b.len / ROAD_W));
       for (const sg of [-1, 1]) {
-        B.curb.grid(nT, 1, (i, j) => { const t = i / nT, [lx, lz, y] = H(t, sg * (HALF_W - CURB_W + j * CURB_W)), [x, z] = b.toWorld(lx, lz); return [x, y + 0.03, z, j, t * b.len / 3.5]; });
+        B.curb.grid(nT, 1, (i, j) => surf(i / nT, sg * (HALF_W - CURB_W + j * CURB_W), 0.03, j, i / nT * b.len / 3.5));
         B.wall.grid(nT, 1, (i, j) => { const t = i / nT, [lx, lz, y] = H(t, sg * HALF_W), [x, z] = b.toWorld(lx, lz); return [x, y + j * WALL_H, z, t * b.len / 8, j]; });
         B.conc.grid(nT, 1, (i, j) => { const t = i / nT, [lx, lz, y] = H(t, sg * HALF_W), [x, z] = b.toWorld(lx, lz); return [x, j ? bottom : y - 0.02, z, t * b.len / 8, j]; });
       }
       B.conc.grid(nT, 1, (i, j) => { const t = i / nT, [lx, lz] = b.pointAt(t, -HALF_W + j * ROAD_W), [x, z] = b.toWorld(lx, lz); return [x, bottom, z, j, t]; });
       for (const t of [0, 1]) B.conc.grid(2, 1, (i, j) => { const [lx, lz, y] = H(t, -HALF_W + i / 2 * ROAD_W), [x, z] = b.toWorld(lx, lz); return [x, j ? bottom : y - 0.02, z, i / 2, j]; });
-      if (bottom > 0.3) {
+      if (theme === 'stadium' && bottom > 0.3) {
         const [lx, lz] = b.pointAt(0.5, 0), [x, z] = b.toWorld(lx, lz);
-        if (!this._hasLowerAt(b, x, z)) B.conc.box(x, (bottom + GROUND_Y) / 2, z, 2.6, bottom - GROUND_Y, 2.6);
+        if (!this._hasLowerAt(b, x, z)) B.conc.box(x, (bottom + gy) / 2, z, 2.6, bottom - gy, 2.6);
       }
+      if (theme === 'harbor' && !b.isCurve && b.by >= LEVEL && b.type !== 'ramp_up' && b.type !== 'ramp_down') this._arches(b, B.steel);
       this._decorate(b);
     }
-    for (const k of ['road', 'dirt', 'curb', 'wall', 'conc']) {
+    if (theme !== 'stadium') this._foundations(B, theme);
+    const shiny = { road: 1, dirt: 1, water: 1, curb: 1 };
+    for (const k of Object.keys(B)) {
       const g = B[k].build(); if (!g) continue;
-      const m = new THREE.Mesh(g, M[k]); m.receiveShadow = true; m.castShadow = k === 'conc' || k === 'wall';
+      const m = new THREE.Mesh(g, M[k]); m.receiveShadow = true; m.castShadow = !shiny[k];
       this.group.add(m);
+    }
+  }
+  /* Rooftops: a building under every track cell, from the street up to the lowest slab in that cell.
+     Harbor: quay blocks under level-0 cells, bridge piers under raised ones. */
+  _foundations(B, theme) {
+    const gy = this.groundY, seen = new Map();
+    for (const b of this.blocks) for (const [cx, cz] of b.cells()) {
+      const k = cx + ',' + cz, bot = b.by + b.minH - 1.4, cur = seen.get(k);
+      if (cur == null || bot < cur) seen.set(k, bot);
+    }
+    const rnd = (x, z) => { const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return s - Math.floor(s); };
+    for (const [k, bot] of seen) {
+      const [cx, cz] = k.split(',').map(Number), x = cx * CELL, z = cz * CELL;
+      if (theme === 'rooftop') {
+        const w = CELL - 0.4 - rnd(cx, cz) * 1.2;
+        B.building.box(x, (bot + gy) / 2, z, w, bot - gy, w);
+      } else if (bot < 1) B.quay.box(x, (bot + gy - 1.5) / 2, z, CELL, bot - gy + 1.5, CELL);
+      else B.conc.box(x, (bot + gy) / 2, z, 3, bot - gy, 3);
+    }
+  }
+  // Harbor bridges: a steel arch over each side of raised straights, with hangers down to the deck.
+  _arches(b, S) {
+    const N = 12, rise = 7, deck = b.by + WALL_H;
+    for (const sg of [-1, 1]) {
+      const pt = t => { const [lx, lz] = b.pointAt(t, sg * (HALF_W + 0.35)); const [x, z] = b.toWorld(lx, lz); return [x, deck + rise * Math.sin(Math.PI * t), z]; };
+      S.grid(N, 1, (i, j) => { const p = pt(i / N); return [p[0], p[1] - j * 0.7, p[2], i / N, j]; });
+      for (let h = 1; h < 6; h++) { const p = pt(h / 6); S.grid(1, 1, (i, j) => [p[0] + (i ? 0.12 : -0.12) * b.c, j ? p[1] - 0.7 : deck, p[2] - (i ? 0.12 : -0.12) * b.s, i, j]); }
     }
   }
   // Ribbon mesh for loops and wall-rides: road, curbs, walls along the surface normal, and an underside slab.
   _buildPath(b, B) {
-    const nD = b.isLoop ? 72 : 28, f = {}, R = b.surface === 'dirt' ? B.dirt : B.road;
+    const nD = b.isLoop ? 120 : 56, f = {}, R = B[b.surface] || B.road;
     const F = (i, off) => b.pathFrame(Math.min(b.len - 0.3, Math.max(0.3, i / nD * b.len)), off, f);
     const at = (i, off, h) => { F(i, off); return [f.p[0] + f.n[0] * h, f.p[1] + f.n[1] * h, f.p[2] + f.n[2] * h]; };
-    R.grid(nD, 2, (i, j) => { const p = at(i, -HALF_W + j * HALF_W, 0); return [p[0], p[1], p[2], j / 2, i / nD * b.len / ROAD_W]; });
+    R.grid(nD, 2, (i, j) => { const p = at(i, -HALF_W + j * HALF_W, 0); return [p[0], p[1], p[2], j / 2, i / nD * b.len / ROAD_W, f.n[0], f.n[1], f.n[2]]; });
     for (const sg of [-1, 1]) {
-      B.curb.grid(nD, 1, (i, j) => { const p = at(i, sg * (HALF_W - CURB_W + j * CURB_W), 0.03); return [p[0], p[1], p[2], j, i / nD * b.len / 3.5]; });
+      B.curb.grid(nD, 1, (i, j) => { const p = at(i, sg * (HALF_W - CURB_W + j * CURB_W), 0.03); return [p[0], p[1], p[2], j, i / nD * b.len / 3.5, f.n[0], f.n[1], f.n[2]]; });
       B.wall.grid(nD, 1, (i, j) => { const p = at(i, sg * HALF_W, j * WALL_H); return [p[0], p[1], p[2], i / nD * b.len / 8, j]; });
       B.conc.grid(nD, 1, (i, j) => { const p = at(i, sg * HALF_W, -j * 0.9); return [p[0], p[1], p[2], i / nD, j]; });
     }
     B.conc.grid(nD, 1, (i, j) => { const p = at(i, -HALF_W + j * ROAD_W, -0.9); return [p[0], p[1], p[2], j, i / nD]; });
     if (b.isLoop) { // two struts holding the top of the loop
-      for (const sg of [-1, 1]) { const p = at(nD / 2, sg * (HALF_W + 1.2), 0); B.conc.box(p[0], (p[1] + GROUND_Y) / 2 + 0.4, p[2], 0.9, p[1] - GROUND_Y + 0.8, 0.9); }
+      const gy = this.groundY;
+      for (const sg of [-1, 1]) { const p = at(nD / 2, sg * (HALF_W + 1.2), 0); B.conc.box(p[0], (p[1] + gy) / 2 + 0.4, p[2], 0.9, p[1] - gy + 0.8, 0.9); }
     }
   }
   _overlay(b, w, l, mat, lz = 0, geoFlip = false) {

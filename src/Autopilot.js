@@ -4,7 +4,7 @@ import { PhysicsEngine } from './PhysicsEngine.js';
 
 /* A deliberately cautious robot driver. It follows the centreline of the block sequence and slows for curves.
    Used to prove generated tracks are drivable and to set the Author medal time (beatable by a human). */
-export const AUTOPILOT_VERSION = 3;
+export const AUTOPILOT_VERSION = 4;
 const CURVE_SPEED = [0, 23, 36, 46, 55];
 
 export function runAutopilot(def, opts = {}) {
@@ -37,6 +37,7 @@ export function runAutopilot(def, opts = {}) {
       P.step({ throttle: true, brake: false, steer: Math.max(-1, Math.min(1, -P.path.off * 0.25)) }, DT);
       cross(); if (frames && tick % 3 === 2) rec(tick + 1); tick++; continue;
     }
+    if (track.theme.trapBelow != null && P.pos.y < track.theme.trapBelow && !P.path) { reason = 'fell'; break; }
     const g = track.query(P.pos.x, P.pos.z, P.pos.y, 1.2);
     if (g.block) lastB = g.block;
     else if (P.grounded) { reason = 'off-track'; break; }

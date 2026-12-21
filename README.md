@@ -13,6 +13,10 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - Generator builds **sprints or circuits** (circuits close with an A* search back into the start line)
 - **Ghost links**: share your PB as a link (`#g=APXG1…`, ~4 KB for a 3-lap run). Opening it loads the same track (built-in, generated from its seed, or custom) and races you against an orange rival ghost
 - Respawn at a checkpoint keeps the speed you crossed it with
+- Three camera modes: chase, far chase and **cockpit** (T-cam above the driver, follows pitch and roll through loops)
+- **Themes**: Stadium, Rooftops (track on building tops, jumps over open streets) and Harbor (quays, arched bridges, open water). Falling off a roof or into the sea respawns you at the last checkpoint; the clock keeps running
+- **Water** surface for puddle sections (slow, slippery, spray)
+- Physically based materials with sky reflections, clear-coat paint, analytic surface normals for smooth curves and banks
 - Real-time shadows, drift smoke, dirt dust, sparks, exhaust flames, skid marks, checkpoint flash, speed streaks and camera shake (Shadows / Effects toggles in Settings)
 - Ghost of your personal best, checkpoint split deltas, millisecond timing
 - Medals (Author / Gold / Silver / Bronze) from the autopilot's time on default tuning
@@ -29,7 +33,7 @@ W/↑ gas · S/↓ brake (+steer to drift) · A/D steer · R restart · Enter re
   { "type": "curve_right", "gridPos": [0, 0, 1], "rotation": 0, "size": 2 }
 ]}
 ```
-Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, checkpoint, start, finish, loop_left, loop_right, wallride_left, wallride_right`. One cell is 20 m, one level is 4 m. Curves take an optional `size` (1-4 cells, size ≥ 2 is banked). Any flat block can take `"surface": "dirt"`. Loops are 2 cells long and exit one cell to the side; wall-rides turn like a size-2 curve. A track whose last block leads back into the start is a circuit: the start line becomes the lap line, `finish` is optional and the top-level `laps` sets the default lap count. Built-in tracks live in `src/tracks/`.
+Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, checkpoint, start, finish, loop_left, loop_right, wallride_left, wallride_right`. One cell is 20 m, one level is 4 m. Curves take an optional `size` (1-4 cells, size ≥ 2 is banked). Any flat block can take `"surface": "dirt"` or `"water"`. Top-level `"theme"`: `stadium` (default), `rooftop`, `harbor`. Loops are 2 cells long and exit one cell to the side; wall-rides turn like a size-2 curve. A track whose last block leads back into the start is a circuit: the start line becomes the lap line, `finish` is optional and the top-level `laps` sets the default lap count. Built-in tracks live in `src/tracks/`.
 
 ## Code layout
 | File | Role |

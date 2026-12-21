@@ -68,19 +68,64 @@ export function createAssets(renderer) {
     for (let i = 0; i < 4; i++) { g.fillStyle = cols[i]; g.fillRect(i * 128, 0, 128, h); g.fillStyle = '#fff'; g.font = 'italic 900 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(['APEX', 'STADIUM', 'TIME', 'ATTACK'][i], i * 128 + 64, 34); }
   });
   T.seats = tex(128, 64, (g, w, h) => { g.fillStyle = '#4867c2'; g.fillRect(0, 0, w, h); g.fillStyle = '#3a55a8'; for (let y = 0; y < h; y += 8) g.fillRect(0, y, w, 3); g.fillStyle = 'rgba(255,255,255,.25)'; for (let i = 0; i < 60; i++) g.fillRect(rnd() * w, Math.floor(rnd() * 8) * 8 + 4, 3, 3); });
+  // Normal map from a grey height canvas (Sobel), used for asphalt grain and water ripples.
+  const normalTex = (w, h, drawHeight, strength) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); drawHeight(g, w, h);
+    const src = g.getImageData(0, 0, w, h).data, out = g.createImageData(w, h), H = (x, y) => src[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * strength, dy = (H(x, y + 1) - H(x, y - 1)) * strength, L = Math.hypot(dx, dy, 1), o = (y * w + x) * 4;
+      out.data[o] = (-dx / L * 0.5 + 0.5) * 255; out.data[o + 1] = (dy / L * 0.5 + 0.5) * 255; out.data[o + 2] = (1 / L * 0.5 + 0.5) * 255; out.data[o + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; return t;
+  };
+  T.asphaltN = normalTex(256, 256, (g, w, h) => { g.fillStyle = '#808080'; g.fillRect(0, 0, w, h); for (let i = 0; i < 7000; i++) { const v = Math.floor(90 + rnd() * 90); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 2.5, 1 + rnd() * 2.5); } }, 2.2);
+  T.waterN = normalTex(256, 256, (g, w, h) => {
+    const img = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = 0.5 + 0.18 * Math.sin((x / w) * Math.PI * 6 + Math.sin(y / h * Math.PI * 4) * 1.5) + 0.14 * Math.sin((y / h) * Math.PI * 10 + (x / w) * Math.PI * 4) + 0.08 * Math.sin((x + y) / w * Math.PI * 14);
+      const o = (y * w + x) * 4, c = Math.max(0, Math.min(255, v * 255)); img.data[o] = img.data[o + 1] = img.data[o + 2] = c; img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  }, 3.5);
+  T.seaN = T.waterN.clone(); T.seaN.needsUpdate = true; T.seaN.repeat.set(450, 450);
+  T.building = tex(128, 256, (g, w, h) => {
+    g.fillStyle = '#7d8896'; g.fillRect(0, 0, w, h);
+    for (let y = 6; y < h; y += 16) for (let x = 6; x < w; x += 16) { const lit = rnd(); g.fillStyle = lit < 0.12 ? '#ffe7a8' : lit < 0.55 ? '#33475e' : '#4c6580'; g.fillRect(x, y, 10, 10); }
+    g.fillStyle = 'rgba(0,0,0,.12)'; for (let x = 0; x < w; x += 32) g.fillRect(x, 0, 2, h);
+  });
+  T.quay = tex(128, 128, (g, w, h) => {
+    g.fillStyle = '#9ea4a8'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1500; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.1)'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+    g.fillStyle = '#e8c547'; g.fillRect(0, 0, w, 6); g.fillStyle = '#2b2f33'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 8, 6);
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 2; for (let y = 32; y < h; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  });
+  T.street = tex(256, 256, (g, w, h) => {
+    g.fillStyle = '#3a3d42'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.08)'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+    g.fillStyle = '#cfcfc8'; g.fillRect(0, 0, w, 10); g.fillRect(0, 0, 10, h);
+    g.fillStyle = '#e8d25a'; for (let x = 20; x < w; x += 40) g.fillRect(x, 125, 20, 4); for (let y = 20; y < h; y += 40) g.fillRect(125, y, 4, 20);
+  });
   const po = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
+  const std = o => new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, envMapIntensity: 0.35, ...o });
   const M = {
-    road: new THREE.MeshLambertMaterial({ map: T.asphalt, side: THREE.DoubleSide }),
-    curb: new THREE.MeshLambertMaterial({ map: T.curb, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
-    wall: new THREE.MeshLambertMaterial({ map: T.wall, side: THREE.DoubleSide }),
-    conc: new THREE.MeshLambertMaterial({ color: 0xaab3be, side: THREE.DoubleSide }),
+    road: std({ map: T.asphalt, normalMap: T.asphaltN, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.82, side: THREE.DoubleSide }),
+    curb: std({ map: T.curb, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+    wall: std({ map: T.wall, roughness: 0.55, side: THREE.DoubleSide }),
+    conc: std({ color: 0xaab3be, roughness: 0.85, side: THREE.DoubleSide }),
     boost: new THREE.MeshBasicMaterial({ map: T.boost, transparent: true, depthWrite: false, ...po }),
     turbo: new THREE.MeshBasicMaterial({ map: T.turbo, transparent: true, depthWrite: false, ...po }),
-    dirt: new THREE.MeshLambertMaterial({ map: T.dirt, side: THREE.DoubleSide }),
+    dirt: std({ map: T.dirt, roughness: 1, side: THREE.DoubleSide }),
+    water: std({ color: 0x2c6c96, normalMap: T.waterN, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.08, metalness: 0.1, envMapIntensity: 0.6, side: THREE.DoubleSide }),
     checker: new THREE.MeshBasicMaterial({ map: T.checker, ...po }),
     line: new THREE.MeshBasicMaterial({ color: 0xffffff, ...po }),
     cpLine: new THREE.MeshBasicMaterial({ color: 0x6fd3ff, transparent: true, opacity: 0.6, depthWrite: false, ...po }),
-    grass: new THREE.MeshLambertMaterial({ map: T.grass })
+    grass: std({ map: T.grass, roughness: 1, envMapIntensity: 0.2 }),
+    street: std({ map: T.street, roughness: 0.9 }),
+    sea: std({ color: 0x1e5f86, normalMap: T.seaN, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.04, metalness: 0.1, envMapIntensity: 1.25 }),
+    building: std({ map: T.building, roughness: 0.6, envMapIntensity: 0.6 }),
+    quay: std({ map: T.quay, roughness: 0.9 }),
+    steel: std({ color: 0xe9edf2, roughness: 0.35, metalness: 0.6, envMapIntensity: 0.9, side: THREE.DoubleSide })
   };
   return { T, M };
 }

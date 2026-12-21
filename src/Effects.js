@@ -13,6 +13,8 @@ const PRESETS = {
   flame:  { c: [1.0, 0.55, 0.12], s0: 0.75, s1: 0.15, life: 0.22, a: 0.85, up: 0.2, spread: 0.6, drag: 3, grav: 0 },
   tflame: { c: [1.0, 0.25, 0.75], s0: 0.95, s1: 0.2, life: 0.28, a: 0.9, up: 0.2, spread: 0.7, drag: 3, grav: 0 },
   burst:  { c: [0.25, 0.95, 0.75], s0: 0.55, s1: 0.1, life: 0.9, a: 1.0, up: 4, spread: 10, drag: 1.4, grav: 6 },
+  splash: { c: [0.85, 0.93, 1.0], s0: 0.9, s1: 3.2, life: 1.1, a: 0.85, up: 9, spread: 9, drag: 1.2, grav: 16 },
+  spray:  { c: [0.80, 0.90, 1.0], s0: 0.5, s1: 1.8, life: 0.55, a: 0.6, up: 2.6, spread: 2.2, drag: 1.5, grav: 9 },
   land:   { c: [0.80, 0.80, 0.78], s0: 1.0, s1: 3.5, life: 0.8, a: 0.4, up: 0.8, spread: 7, drag: 3.5, grav: 0 }
 };
 

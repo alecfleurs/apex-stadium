@@ -13,7 +13,7 @@ const LOOP_LC = Math.hypot(2 * Math.PI * LOOP_R, CELL); // helix length
 export class Block {
   constructor(def, idx) {
     this.idx = idx; this.type = def.type;
-    this.surface = def.surface === 'dirt' ? 'dirt' : 'road';
+    this.surface = def.surface === 'dirt' || def.surface === 'water' ? def.surface : 'road';
     this.gx = Math.round(def.gridPos[0]); this.gy = Math.round(def.gridPos[1]); this.gz = Math.round(def.gridPos[2]);
     this.rot = ((Math.round(def.rotation || 0) % 360) + 360) % 360;
     this.ang = this.rot * Math.PI / 180; this.c = Math.round(Math.cos(this.ang)); this.s = Math.round(Math.sin(this.ang));
@@ -57,6 +57,12 @@ export class Block {
       return this.bank * bankProfile(phi) * clamp(r - this.Rc + HALF_W, 0, ROAD_W + 4);
     }
     return 0;
+  }
+  // World-space surface normal of a heightfield block at local (lx, lz), from the same height function physics uses.
+  normalL(lx, lz) {
+    const e = 0.25, hx = this.heightL(lx + e, lz) - this.heightL(lx - e, lz), hz = this.heightL(lx, lz + e) - this.heightL(lx, lz - e);
+    let nx = -hx / (2 * e), nz = -hz / (2 * e); const [wx, wz] = this.vecToWorld(nx, nz), L = Math.hypot(wx, 1, wz);
+    return [wx / L, 1 / L, wz / L];
   }
   hW(x, z) { const [lx, lz] = this.toLocal(x, z); return this.by + this.heightL(lx, lz); }
   latRawW(x, z) { const [lx, lz] = this.toLocal(x, z); return HALF_W - Math.abs(this.frame(lx, lz)[1]); }

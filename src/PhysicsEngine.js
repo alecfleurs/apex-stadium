@@ -43,16 +43,16 @@ export class PhysicsEngine {
     this.wheelSpin = (this.wheelSpin + this.vf / 0.37 * dt) % (Math.PI * 2);
   }
   _driveGround(th, br, dt) {
-    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt';
+    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt', water = !grass && this.groundBlock.surface === 'water';
     this.onDirt = dirt;
     _f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); _f.addScaledVector(n, -_f.dot(n)).normalize();
     _r.crossVectors(_f, n).normalize();
     let vf = this.vel.dot(_f), vl = this.vel.dot(_r);
-    const sp = Math.abs(vf), maxS = T.maxSpeed * (grass ? 0.4 : dirt ? 0.82 : 1);
+    const sp = Math.abs(vf), maxS = T.maxSpeed * (grass ? 0.4 : dirt ? 0.82 : water ? 0.55 : 1);
     let ax = 0; this.braking = false;
     if (th && !(br && vf <= 0.5)) {
       if (vf < -0.5) ax += T.brake;
-      else if (vf < maxS) { const r = vf / maxS; ax += T.accel * (1 - r * r) * (grass ? 0.5 : dirt ? 0.85 : 1); }
+      else if (vf < maxS) { const r = vf / maxS; ax += T.accel * (1 - r * r) * (grass ? 0.5 : dirt ? 0.85 : water ? 0.6 : 1); }
     }
     if (br) {
       if (vf > 0.5) { ax -= T.brake * (this.drifting ? 0.3 : 1); this.braking = true; }
@@ -60,6 +60,7 @@ export class PhysicsEngine {
     }
     if (!th && !br) ax -= Math.sign(vf) * Math.min(sp / dt, 3 + sp * 0.04);
     if (grass) ax -= vf * 0.9;
+    if (water) ax -= vf * 0.35; // puddles drag the car down
     if (this.boostT > 0 && !grass && vf < maxS * (1.25 + 0.2 * this.boostMul)) ax += T.boostForce * this.boostMul;
     if (vf > maxS && this.boostT <= 0) ax -= (vf - maxS) * 0.8;
     vf += ax * dt;
@@ -85,7 +86,7 @@ export class PhysicsEngine {
     }
     // lateral grip
     const df = 1 + T.downforce * 0.5 * Math.min(1.5, sp / T.maxSpeed);
-    const grip = (this.drifting ? T.driftGrip : T.grip) * df * (grass ? 0.45 : dirt ? 0.42 : 1);
+    const grip = (this.drifting ? T.driftGrip : T.grip) * df * (grass ? 0.45 : dirt ? 0.42 : water ? 0.6 : 1);
     const vlN = vl * Math.exp(-grip * dt);
     if (sp > 2) vf += Math.sign(vf) * (Math.abs(vl) - Math.abs(vlN)) * (this.drifting ? 0.35 : 0.6);
     vl = vlN;

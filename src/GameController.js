@@ -9,6 +9,7 @@ import { TrackBuilder, detectGateCrossings } from './TrackBuilder.js';
 import { PhysicsEngine } from './PhysicsEngine.js';
 import { GhostRecorder } from './GhostRecorder.js';
 import { Effects } from './Effects.js';
+import { THEMES } from './themes.js';
 import { encodeGhost, decodeGhost } from './GhostShare.js';
 import { AudioEngine } from './AudioEngine.js';
 import { InputManager } from './InputManager.js';
@@ -16,6 +17,7 @@ import { InputManager } from './InputManager.js';
 /* ===================== GameController ===================== */
 const _pos = new THREE.Vector3(), _quat = new THREE.Quaternion(), _gp = new THREE.Vector3(), _gq = new THREE.Quaternion();
 const _fwd = new THREE.Vector3(), _vd = new THREE.Vector3(), _tgt = new THREE.Vector3(), _off = new THREE.Vector3();
+const _q2 = new THREE.Quaternion(), _qflip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 const _l = new THREE.Vector3(), _m = new THREE.Matrix4(), _cu = new THREE.Vector3(), _cf = new THREE.Vector3(), _cp = new THREE.Vector3(), _upv = new THREE.Vector3();
 const hexVec = h => { const n = parseInt(h.slice(1), 16); return new THREE.Vector3((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
 
@@ -76,9 +78,15 @@ export class GameController {
       side: THREE.BackSide, depthWrite: false, fog: false
     }));
     sky.frustumCulled = false; sky.renderOrder = -10; s.add(sky); this.sky = sky;
+    // image-based lighting: prefilter the sky (plus a ground tint) into an environment map for reflections
+    const envScene = new THREE.Scene(), envSky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), sky.material);
+    const envGround = new THREE.Mesh(new THREE.CircleGeometry(48, 32), new THREE.MeshBasicMaterial({ color: 0x55703f })); envGround.rotation.x = -Math.PI / 2; envGround.position.y = -2;
+    envScene.add(envSky, envGround);
+    const pm = new THREE.PMREMGenerator(this.renderer); s.environment = pm.fromScene(envScene, 0.02).texture; pm.dispose();
     const gg = new THREE.PlaneGeometry(7000, 7000); gg.rotateX(-Math.PI / 2);
     this.A.T.grass.repeat.set(175, 175);
-    const ground = new THREE.Mesh(gg, this.A.M.grass); ground.position.y = GROUND_Y; ground.receiveShadow = true; s.add(ground);
+    const ground = this.ground = new THREE.Mesh(gg, this.A.M.grass); ground.position.y = GROUND_Y; ground.receiveShadow = true; s.add(ground);
+    this.A.T.street.repeat.set(7000 / 40, 7000 / 40);
     const rnd = mulberry32(99), n = 170;
     const bg = new THREE.BoxGeometry(1, 1, 1); bg.translate(0, 0.5, 0);
     const im = new THREE.InstancedMesh(bg, new THREE.MeshLambertMaterial({ color: 0x9fb4c9 }), n), m4 = new THREE.Matrix4();
@@ -95,8 +103,10 @@ export class GameController {
     };
   }
   _buildEnvironment(bd) {
-    if (this.env) { this.scene.remove(this.env); this.env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.userData.ownMat) { o.material.map.dispose(); o.material.dispose(); } }); }
-    const g = this.env = new THREE.Group(), m = 48, SM = this.standMats;
+    if (this.env) { this.scene.remove(this.env); this.env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.userData.ownMat) { o.material.map.dispose(); o.material.dispose(); } else if (o.material && !Array.isArray(o.material) && o.material.userData.own) o.material.dispose(); }); }
+    const g = this.env = new THREE.Group(), m = 48, SM = this.standMats, theme = this.track.def.theme || 'stadium', T = THEMES[theme];
+    this.ground.material = this.A.M[{ grass: 'grass', street: 'street', water: 'sea' }[T.ground]]; this.ground.position.y = T.groundY;
+    if (theme !== 'stadium') { this._themeScenery(g, bd, theme); this.scene.add(g); return; }
     const x0 = bd.minX - m, x1 = bd.maxX + m, z0 = bd.minZ - m, z1 = bd.maxZ + m, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const stand = (len, x, z, ry) => {
       const s = new THREE.Group();
@@ -115,6 +125,37 @@ export class GameController {
     this.scene.add(g);
   }
 
+  // Rooftops: a dense block of towers around the course. Harbor: container stacks, cranes and moored ships.
+  _themeScenery(g, bd, theme) {
+    const rnd = mulberry32(theme === 'rooftop' ? 11 : 23), M = this.A.M, gy = THEMES[theme].groundY;
+    const box = (x, y, z, sx, sy, sz, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
+    const occupied = (x, z, r) => this.track.blocks.some(b => b.cells().some(([cx, cz]) => Math.abs(cx * 20 - x) < r + 12 && Math.abs(cz * 20 - z) < r + 12));
+    const x0 = bd.minX - 140, x1 = bd.maxX + 140, z0 = bd.minZ - 140, z1 = bd.maxZ + 140;
+    if (theme === 'rooftop') {
+      const bt = M.building;
+      for (let x = x0; x < x1; x += 26) for (let z = z0; z < z1; z += 26) {
+        if ((Math.round(x / 26) % 4) === 0 || (Math.round(z / 26) % 4) === 0) continue; // streets
+        if (occupied(x, z, 10)) continue;
+        const h = 20 + Math.pow(rnd(), 1.6) * 90, w = 14 + rnd() * 8;
+        box(x, gy + h / 2, z, w, h, w, bt);
+      }
+    } else {
+      const cols = [0xd2452f, 0x2f6fd2, 0xe0a72f, 0x2fa36b, 0xe8e8e8].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.3 }));
+      cols.forEach(c => { c.userData.own = true; });
+      for (let i = 0; i < 70; i++) { // container stacks on quays around the course
+        const a = rnd() * Math.PI * 2, r = 60 + rnd() * 160, x = (bd.minX + bd.maxX) / 2 + Math.cos(a) * ((bd.maxX - bd.minX) / 2 + r), z = (bd.minZ + bd.maxZ) / 2 + Math.sin(a) * ((bd.maxZ - bd.minZ) / 2 + r);
+        if (occupied(x, z, 14)) continue;
+        box(x, gy + 0.75, z, 20, 1.5, 14, M.quay);
+        for (let k = 0, n = 1 + Math.floor(rnd() * 3); k < n; k++) box(x + (rnd() - 0.5) * 6, gy + 1.5 + 1.3 + k * 2.6, z, 12, 2.6, 2.5, cols[Math.floor(rnd() * cols.length)]);
+      }
+      const crane = new THREE.MeshStandardMaterial({ color: 0xf2b134, roughness: 0.5, metalness: 0.4 }); crane.userData.own = true;
+      for (let i = 0; i < 4; i++) {
+        const x = bd.minX - 70 + i * ((bd.maxX - bd.minX + 140) / 3), z = bd.maxZ + 95;
+        box(x - 5, gy + 20, z, 1.4, 40, 1.4, crane); box(x + 5, gy + 20, z, 1.4, 40, 1.4, crane); box(x, gy + 41, z - 12, 2, 2, 46, crane);
+      }
+      for (let i = 0; i < 3; i++) { const x = bd.minX - 120 + i * 120, z = bd.minZ - 140; box(x, gy + 4, z, 80, 8, 16, cols[i % cols.length]); box(x - 30, gy + 12, z, 12, 10, 12, cols[4]); }
+    }
+  }
   /* ---------- UI ---------- */
   _ui() {
     const $ = id => document.getElementById(id); this.$ = $;
@@ -138,7 +179,8 @@ export class GameController {
     $('btnMute').innerHTML = this.audio && this.audio.muted ? ICON.mute : ICON.sound;
     $('btnGhost').classList.toggle('off', !this.ghostOn);
     $('btnTouch').classList.toggle('active', this.touchMode);
-    $('btnCam').classList.toggle('active', this.camMode === 1);
+    $('btnCam').classList.toggle('active', this.camMode > 0);
+    $('btnCam').querySelector('span').innerHTML = ['Camera: chase', 'Camera: far', 'Camera: cockpit'][this.camMode] + ' <small>(C)</small>';
     $('btnShadows').classList.toggle('active', !!this.shadowsOn); $('btnFx').classList.toggle('active', !!this.fxOn);
     const closed = this.track && this.track.closed; $('btnLaps').classList.toggle('hidden', !closed);
     if (closed) $('btnLaps').textContent = this.laps + 'L';
@@ -277,17 +319,18 @@ export class GameController {
     $('genDiff').innerHTML = Object.entries(GEN_DIFFICULTIES).map(([k, v]) => `<button type="button" data-v="${k}">${v.label}</button>`).join('');
     $('genLen').innerHTML = Object.entries(GEN_LENGTHS).map(([k, v]) => `<button type="button" data-v="${k}">${v.label}</button>`).join('');
     $('genType').innerHTML = Object.entries(GEN_TYPES).map(([k, v]) => `<button type="button" data-v="${k}">${v.label}</button>`).join('');
-    seg('genType', 'apex.genType', 'sprint'); seg('genDiff', 'apex.genDiff', 'medium'); seg('genLen', 'apex.genLen', 'medium');
+    $('genTheme').innerHTML = Object.entries(THEMES).map(([k, v]) => `<button type="button" data-v="${k}">${v.label}</button>`).join('');
+    seg('genTheme', 'apex.genTheme', 'stadium'); seg('genType', 'apex.genType', 'sprint'); seg('genDiff', 'apex.genDiff', 'medium'); seg('genLen', 'apex.genLen', 'medium');
     $('genDice').addEventListener('click', () => { $('genSeed').value = randomSeed(); });
     $('genClose').addEventListener('click', () => $('genModal').classList.add('hidden'));
     $('genGo').addEventListener('click', () => {
       const seed = ($('genSeed').value || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16) || randomSeed();
       $('genSeed').value = seed;
-      const diff = $('genDiff').dataset.value, len = $('genLen').dataset.value, type = $('genType').dataset.value;
+      const diff = $('genDiff').dataset.value, len = $('genLen').dataset.value, type = $('genType').dataset.value, theme = $('genTheme').dataset.value;
       $('genErr').textContent = 'Building and test-driving…';
       setTimeout(() => {
         try {
-          const id = this._ensureGenerated({ seed, diff, len, type });
+          const id = this._ensureGenerated({ seed, diff, len, type, theme });
           $('genModal').classList.add('hidden'); $('genSeed').value = '';
           this.trackId = id; this.loadTrack(id, true);
         } catch (err) { $('genErr').textContent = err.message; }
@@ -295,12 +338,12 @@ export class GameController {
     });
   }
   // Generate (or reuse) a seeded track and register it in the track list. Returns its id.
-  _ensureGenerated({ seed, diff, len, type }) {
-    const id = `gen-${seed}-${diff}-${len}` + (type === 'circuit' ? '-c' : '');
+  _ensureGenerated({ seed, diff, len, type, theme = 'stadium' }) {
+    const id = `gen-${seed}-${diff}-${len}` + (type === 'circuit' ? '-c' : '') + (theme !== 'stadium' ? '-' + theme : '');
     if (this.customTracks.some(t => t.id === id)) return id;
-    const g = generateTrack(seed, diff, len, type);
-    g.def.name = `${seed} · ${GEN_DIFFICULTIES[diff].label} · ${GEN_LENGTHS[len].label}` + (type === 'circuit' ? ' · Circuit' : '');
-    this.customTracks.push({ id, def: g.def, author: g.author, gen: { seed, diff, len, type } });
+    const g = generateTrack(seed, diff, len, type, theme);
+    g.def.name = `${seed} · ${GEN_DIFFICULTIES[diff].label} · ${GEN_LENGTHS[len].label}` + (type === 'circuit' ? ' · Circuit' : '') + (theme !== 'stadium' ? ' · ' + THEMES[theme].label : '');
+    this.customTracks.push({ id, def: g.def, author: g.author, gen: { seed, diff, len, type, theme } });
     this._capCustom(); Store.set('apex.custom', this.customTracks);
     return id;
   }
@@ -352,20 +395,24 @@ export class GameController {
     this.lap = 1; this.lapStart = 0; this.lapTimes = [];
     if (this.state !== 'replay') this.$('replayBar').classList.add('hidden');
     this.ghost.start(); this.track.resetGates(); this.el.finish.classList.add('hidden');
-    this._delta('', null, 0); this._count(''); this.snapCam = true; this.cpSpeed = 0; this.fx.clear();
+    this._delta('', null, 0); this._count(''); this.snapCam = true; this.cpSpeed = 0; this.fx.clear(); this.trapT = 0;
     this._msg(countdown ? '' : (this.touchMode ? 'Press GAS to start' : 'Press W / ↑ to start'));
   }
   quickRestart() { if (this.state === 'intro') { this.audio.init(); this.restart(true); return; } this.restart(false); }
   respawn() {
     if (this.state !== 'running') { if (this.state === 'finished' || this.state === 'replay') this.restart(false); return; }
     if (!this.lastCp) { this.restart(false); return; }
+    this.trapT = 0;
     const b = this.lastCp, [x, z] = b.toWorld(0, 1), P = this.physics;
     P.reset(new THREE.Vector3(x, b.by, z), b.ang); this.snapCam = true;
     // Trackmania-style: come back moving at the speed you crossed the checkpoint with
     const v = this.cpSpeed || 0; P.vel.set(Math.sin(b.ang) * v, 0, Math.cos(b.ang) * v); P.vf = v;
     this.fx.sk.last = [null, null];
   }
-  toggleCam() { this.camMode = this.camMode ? 0 : 1; Store.set('apex.cam', this.camMode); this._syncButtons(); }
+  toggleCam() {
+    this.camMode = (this.camMode + 1) % 3; Store.set('apex.cam', this.camMode); this._syncButtons(); this.snapCam = true;
+    this._msg(['Chase camera', 'Far chase camera', 'Cockpit camera'][this.camMode], 1.2);
+  }
   step() {
     const inp = this.lastInp = this.input.sample(this.touchMode), P = this.physics;
     switch (this.state) {
@@ -381,7 +428,7 @@ export class GameController {
         this.state = 'running'; this._wake(true); this.raceTicks = 0; this.ghost.start(); this.ghost.record(0, P.pos, P.quat); this._msg('');
       // falls through: physics runs on the same tick the throttle is pressed
       case 'running': {
-        P.step(inp, DT); this._physEvents();
+        P.step(inp, DT); this._physEvents(); this._checkTrap();
         detectGateCrossings(this.track, P.prevPos, P.pos, (b, f) => this._onGate(b, (this.raceTicks + f) * DT));
         this.raceTicks++;
         if (this.state === 'running' && this.raceTicks % GHOST_EVERY === 0) this.ghost.record(this.raceTicks * DT, P.pos, P.quat);
@@ -389,6 +436,18 @@ export class GameController {
       }
       case 'finished':
         P.step({ throttle: false, brake: false, steer: 0 }, DT); this._physEvents(); this.raceTicks++; return;
+    }
+  }
+  // Water or a fall off the roofs: splash / drop, then respawn at the last checkpoint after a short beat.
+  _checkTrap() {
+    const P = this.physics, th = this.track.theme;
+    if (this.trapT > 0) { this.trapT -= DT; if (this.trapT <= 0) this.respawn(); return; }
+    if (!th || th.trapBelow == null || P.path) return;
+    if (P.pos.y < th.trapBelow && !P.groundBlock) {
+      const water = th.ground === 'water';
+      this.trapT = water ? 0.7 : 0.9;
+      if (water) { this.fxQ.push(['splash', P.pos.x, this.track.groundY + 0.2, P.pos.z, 60]); this.audio.splash(); }
+      this._msg(water ? 'SPLASH!' : 'FELL!', 1.2);
     }
   }
   _cpFx() {
@@ -485,7 +544,7 @@ export class GameController {
       let x, y, z;
       if (b.isPath) { const f = b.pathFrame(b.len * 0.5, 0, {}); [x, y, z] = [f.p[0], b.by + (b.isLoop ? 4 : 2), f.p[2]]; const [ox, oz] = b.vecToWorld(sg * (b.isLoop ? 26 : 22), -8); x += ox; z += oz; }
       else { const [lx, lz] = b.pointAt(t, sg * (HALF_W + 7 + rnd() * 6)); [x, z] = b.toWorld(lx, lz); y = b.by + b.heightL(lx, lz) + 2.5 + rnd() * 6; }
-      cams.push(new THREE.Vector3(x, Math.max(y, GROUND_Y + 1.5), z));
+      cams.push(new THREE.Vector3(x, Math.max(y, this.track.groundY + 1.5), z));
     });
     return cams;
   }
@@ -536,8 +595,9 @@ export class GameController {
       const wp = _cp.set(w ? -0.92 : 0.92, 0.05, -1.35).applyQuaternion(_quat).add(_pos);
       fx.skid(w, wp, up, side, skidding || (P.path && P.slip > 6));
       if (!onRoad) continue;
-      if (P.onDirt && speed > 4) { const n = this._rate('d' + w, 10 + speed * 1.2, dt); if (n) fx.emit('dust', wp.x, wp.y, wp.z, n, -P.vel.x * 0.15, 0, -P.vel.z * 0.15); }
-      else if (!P.groundBlock && speed > 5) { const n = this._rate('g' + w, 6 + speed * 0.8, dt); if (n) fx.emit('grass', wp.x, wp.y, wp.z, n); }
+      if (P.groundBlock && P.groundBlock.surface === 'water' && speed > 3) { const n = this._rate('w' + w, 18 + speed * 1.5, dt); if (n) fx.emit('spray', wp.x, wp.y, wp.z, n, -P.vel.x * 0.1 + side.x * (w ? -3 : 3), 0, -P.vel.z * 0.1 + side.z * (w ? -3 : 3)); }
+      else if (P.onDirt && speed > 4) { const n = this._rate('d' + w, 10 + speed * 1.2, dt); if (n) fx.emit('dust', wp.x, wp.y, wp.z, n, -P.vel.x * 0.15, 0, -P.vel.z * 0.15); }
+      else if (!P.groundBlock && speed > 5 && this.track.theme.ground === 'grass') { const n = this._rate('g' + w, 6 + speed * 0.8, dt); if (n) fx.emit('grass', wp.x, wp.y, wp.z, n); }
       if (skidding) { const n = this._rate('s' + w, 14 + P.slip * 3, dt); if (n) fx.emit('smoke', wp.x, wp.y + 0.1, wp.z, n); }
     }
     if (active && P.boostT > 0) {
@@ -604,6 +664,8 @@ export class GameController {
     if (replay) this._replayCamera(dt); else this._camera(dt);
     this.fx.applyShake(this.camera, dt);
     this.A.T.turbo.offset.y = (this.A.T.turbo.offset.y - dt * 2.6) % 1;
+    this.A.T.seaN.offset.x = (this.A.T.seaN.offset.x + dt * 0.004) % 1; this.A.T.seaN.offset.y = (this.A.T.seaN.offset.y + dt * 0.0025) % 1;
+    this.A.T.waterN.offset.x = (this.A.T.waterN.offset.x + dt * 0.05) % 1;
     this.A.T.boost.offset.y = (this.A.T.boost.offset.y - dt * 1.6) % 1;
     // HUD
     const raceT = replay ? Math.min(this.rp.t, this.lastRun.time) : this.state === 'running' ? (this.raceTicks + alpha) * DT : this.state === 'finished' ? this.finalTime : 0;
@@ -618,7 +680,23 @@ export class GameController {
     else this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
     this.renderer.render(this.scene, this.camera);
   }
+  // Onboard view from the driver's helmet: locked to the car's full orientation (pitch, roll, loops).
+  _cockpit(dt) {
+    const P = this.physics, T = this.tuning, cam = this.camera, spN = clamp(P.vel.length() / T.maxSpeed, 0, 1.4);
+    _cp.set(0, 1.2, -0.15).applyQuaternion(_quat).add(_pos); cam.position.copy(_cp); // T-cam above the driver's head
+    _q2.copy(_quat).multiply(_qflip);
+    if (this.snapCam) cam.quaternion.copy(_q2); else cam.quaternion.slerp(_q2, 1 - Math.exp(-22 * dt));
+    cam.rotateX(-0.075);
+    const fovT = 78 + 18 * clamp(spN, 0, 1) + 6 * Math.min(1, P.boostT) * P.boostMul;
+    this.fov = this.snapCam ? fovT : lerp(this.fov, fovT, 1 - Math.exp(-4 * dt));
+    if (Math.abs(cam.fov - this.fov) > 0.01 || cam.near !== 0.05) { cam.fov = this.fov; cam.near = 0.05; cam.updateProjectionMatrix(); }
+    this.sky.position.copy(cam.position); this.snapCam = false;
+  }
   _camera(dt) {
+    const cockpit = this.camMode === 2 && this.state !== 'replay';
+    this.car.helmet.visible = !cockpit;
+    if (cockpit) { this._cockpit(dt); return; }
+    if (this.camera.near !== 0.1) { this.camera.near = 0.1; this.camera.updateProjectionMatrix(); }
     const P = this.physics, T = this.tuning, cam = this.camera, close = this.camMode === 0;
     const spN = clamp(P.vel.length() / T.maxSpeed, 0, 1.4);
     const dist = (close ? 6.4 : 10.5) + spN * 1.2, height = close ? 2.3 : 4.1;
