@@ -12,6 +12,9 @@ import { Effects } from './Effects.js';
 import { THEMES } from './themes.js';
 import { encodeGhost, decodeGhost, encodeTrack, decodeTrack } from './GhostShare.js';
 import { TrackEditor } from './Editor.js';
+import { Menus, Tutorial, TUTORIAL_DEF, dailyInfo } from './Menu.js';
+import { Music } from './Music.js';
+import { applyTod, resolveTod, TODS } from './TimeOfDay.js';
 import { APP_VERSION } from './version.js';
 import { AudioEngine } from './AudioEngine.js';
 import { InputManager } from './InputManager.js';
@@ -42,6 +45,11 @@ export class GameController {
     this.ghost = new GhostRecorder(); this.audio = new AudioEngine(); this.input = new InputManager();
     this.car = buildCar(this.A, false); this.scene.add(this.car.root);
     this.car.root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    // headlights (only lit at sunset / night)
+    this.headlights = [-0.55, 0.55].map(x => {
+      const l = new THREE.SpotLight(0xfff1d6, 0, 140, 0.42, 0.55, 1); l.position.set(x, 0.55, 2.4); l.target.position.set(x * 2, 0, 34);
+      this.car.root.add(l, l.target); l.visible = false; return l;
+    });
     this.ghostCar = buildCar(this.A, true); this.ghostCar.root.visible = false; this.scene.add(this.ghostCar.root);
     this.rivalCar = buildCar(this.A, true, 0xffa035); this.rivalCar.root.visible = false; this.scene.add(this.rivalCar.root);
     this.rival = null; this.rivalRec = new GhostRecorder();
@@ -59,26 +67,32 @@ export class GameController {
     const last = Store.get('apex.lastTrack', 'stadium-loop');
     this.loadTrack(this.findTrack(last) ? last : 'stadium-loop', false);
     this.state = 'intro'; this._msg(''); this.attractA = 0;
-    this.editor = new TrackEditor(this);
+    this.editor = new TrackEditor(this); this.menus = new Menus(this); this.tutorial = new Tutorial(this); this.music = new Music(this.audio);
+    this.todKey = Store.get('apex.tod', 'auto'); applyTod(this, this.todKey); this._applyFloods();
+    this._settingsUI(); this._initBack();
     this.$('spVer').textContent = 'v' + APP_VERSION; this._booted = true;
     addEventListener('resize', () => this._resize());
-    document.addEventListener('visibilitychange', () => { this.audio.suspend(document.hidden); if (!document.hidden && this.state !== 'intro') this._wake(true); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'running') this.pause(); // auto-pause when the app is switched away
+      this.audio.suspend(document.hidden); if (!document.hidden && this.state !== 'intro') this._wake(true);
+    });
+    addEventListener('resize', () => { if (this.state === 'running' && this.touchMode && innerHeight > innerWidth) this.pause(); });
     this.last = performance.now(); this.acc = 0; this.frame = this.frame.bind(this); requestAnimationFrame(this.frame);
   }
 
   /* ---------- static world ---------- */
   _world() {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0xeaf4ff, 0x6a8f4a, 1.9));
+    this.hemi = new THREE.HemisphereLight(0xeaf4ff, 0x6a8f4a, 1.9); s.add(this.hemi); this.sunDir = SUN_DIR.clone();
     const d = this.sun = new THREE.DirectionalLight(0xfff3df, 2.4); d.position.copy(SUN_DIR).multiplyScalar(200); s.add(d); s.add(d.target);
     // shadow camera follows the car (see render), covering ~90 m around it
     d.castShadow = true; d.shadow.mapSize.set(2048, 2048);
     Object.assign(d.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 10, far: 420 }); d.shadow.camera.updateProjectionMatrix();
     d.shadow.bias = -0.0004; d.shadow.normalBias = 0.04;
     const sky = new THREE.Mesh(new THREE.SphereGeometry(2200, 32, 16), new THREE.ShaderMaterial({
-      uniforms: { top: { value: hexVec(SKY.top) }, hor: { value: hexVec(SKY.horizon) }, bot: { value: hexVec(SKY.bottom) }, sun: { value: SUN_DIR }, time: { value: 0 } },
+      uniforms: { top: { value: hexVec(SKY.top) }, hor: { value: hexVec(SKY.horizon) }, bot: { value: hexVec(SKY.bottom) }, sun: { value: SUN_DIR.clone() }, time: { value: 0 }, cloud: { value: new THREE.Vector3(1, 1, 1) }, stars: { value: 0 }, glow: { value: 1 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: `uniform vec3 top, hor, bot, sun; uniform float time; varying vec3 vD;
+      fragmentShader: `uniform vec3 top, hor, bot, sun, cloud; uniform float time, stars, glow; varying vec3 vD;
         float hh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float nz(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hh(i), hh(i + vec2(1.0, 0.0)), f.x), mix(hh(i + vec2(0.0, 1.0)), hh(i + vec2(1.0, 1.0)), f.x), f.y); }
         float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * nz(p); p *= 2.03; a *= 0.5; } return v; }
@@ -89,9 +103,11 @@ export class GameController {
             vec2 uv = d.xz / (h + 0.12) * 0.9 + vec2(time * 0.004, time * 0.002);
             float cl = smoothstep(0.5, 0.78, fbm(uv * 1.3)) * smoothstep(0.0, 0.2, h);
             vec3 cc = mix(vec3(1.0, 1.0, 0.99), vec3(0.74, 0.79, 0.86), smoothstep(0.55, 0.95, fbm(uv * 1.3 + vec2(0.7, 0.4))));
-            c = mix(c, cc, cl * 0.9);
+            if (stars > 0.0) { vec3 sd = floor(d * 420.0); float r = fract(sin(dot(sd, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+              c += vec3(0.9, 0.95, 1.0) * step(0.9978, r) * stars * smoothstep(0.02, 0.25, h) * (1.0 - cl); }
+            c = mix(c, cc * cloud, cl * 0.9);
           }
-          float s = max(dot(d, sun), 0.0); c += vec3(1.0, 0.96, 0.85) * (pow(s, 900.0) * 1.4 + pow(s, 14.0) * 0.16);
+          float s = max(dot(d, sun), 0.0); c += vec3(1.0, 0.96, 0.85) * glow * (pow(s, 900.0) * 1.4 + pow(s, 14.0) * 0.16);
           gl_FragColor = vec4(c, 1.0);
         }`,
       side: THREE.BackSide, depthWrite: false, fog: false
@@ -100,7 +116,7 @@ export class GameController {
     // image-based lighting: prefilter the sky (plus a ground tint) into an environment map for reflections
     const envScene = new THREE.Scene(), envSky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), sky.material);
     const envGround = new THREE.Mesh(new THREE.CircleGeometry(48, 32), new THREE.MeshBasicMaterial({ color: 0x55703f })); envGround.rotation.x = -Math.PI / 2; envGround.position.y = -2;
-    envScene.add(envSky, envGround);
+    envScene.add(envSky, envGround); this.envScene = envScene; this.envGround = envGround;
     const pm = new THREE.PMREMGenerator(this.renderer); s.environment = pm.fromScene(envScene, 0.02).texture; pm.dispose();
     const gg = new THREE.PlaneGeometry(7000, 7000); gg.rotateX(-Math.PI / 2);
     this.A.T.grass.repeat.set(175, 175);
@@ -127,6 +143,7 @@ export class GameController {
       }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx);
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, fog: false, side: THREE.DoubleSide })); m.renderOrder = -5; m.frustumCulled = false; s.add(m);
+      (this.hillMeshes = this.hillMeshes || []).push({ mesh: m, color: new THREE.Color(color), haze });
     };
     hills(1950, 210, 20, 0x6d8cab, 0.62, 5);
     hills(1500, 120, 0, 0x4f7461, 0.45, 9);
@@ -141,7 +158,8 @@ export class GameController {
     if (this.env) { this.scene.remove(this.env); this.env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.userData.ownMat) { o.material.map.dispose(); o.material.dispose(); } else if (o.material && !Array.isArray(o.material) && o.material.userData.own) o.material.dispose(); }); }
     const g = this.env = new THREE.Group(), m = 48, SM = this.standMats, theme = this.track.def.theme || 'stadium', T = THEMES[theme];
     this.ground.material = this.A.M[{ grass: 'grass', street: 'street', water: 'sea' }[T.ground]]; this.ground.position.y = T.groundY;
-    if (theme !== 'stadium') { this._themeScenery(g, bd, theme); this.scene.add(g); return; }
+    this.floods = []; this.floodLamps = [];
+    if (theme !== 'stadium') { this._themeScenery(g, bd, theme); this.scene.add(g); this._applyFloods(); return; }
     const x0 = bd.minX - m, x1 = bd.maxX + m, z0 = bd.minZ - m, z1 = bd.maxZ + m, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const stand = (len, x, z, ry) => {
       const s = new THREE.Group();
@@ -166,13 +184,22 @@ export class GameController {
       m4.compose(new THREE.Vector3(x, GROUND_Y + hgt * 0.2, z), q.identity(), new THREE.Vector3(1, hgt * 0.4, 1)); trunks.setMatrixAt(i, m4);
     }
     crowns.castShadow = true; g.add(crowns, trunks);
-    for (const [x, z] of [[x0 - 8, z0 - 8], [x1 + 8, z0 - 8], [x0 - 8, z1 + 8], [x1 + 8, z1 + 8]]) {
+    this.floods = []; this.floodLamps = [];
+    [[x0 - 8, z0 - 8], [x1 + 8, z0 - 8], [x0 - 8, z1 + 8], [x1 + 8, z1 + 8]].forEach(([x, z], k) => {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 44, 8), SM.pole); pole.position.set(x, 22, z); g.add(pole);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(9, 4.5, 0.8), SM.lamp); head.position.set(x, 45, z); head.lookAt(cx, 0, cz); g.add(head);
-    }
-    this.scene.add(g);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(9, 4.5, 0.8), SM.lamp.clone()); head.material.userData.own = true; head.position.set(x, 45, z); head.lookAt(cx, 0, cz); g.add(head); this.floodLamps.push(head);
+      if (k % 3 === 0) { // two diagonal floodlights are enough to light the whole infield
+        const l = new THREE.SpotLight(0xfff6e0, 0, 0, 0.75, 0.7, 0); l.position.set(x, 45, z); l.target.position.set(cx, 0, cz);
+        g.add(l, l.target); this.floods.push(l);
+      }
+    });
+    this.scene.add(g); this._applyFloods();
   }
-
+  _applyFloods() {
+    const k = this.todName ? TODS[this.todName].lights : 0;
+    (this.floods || []).forEach(l => { l.intensity = 2.2 * k; l.visible = k > 0.01; });
+    (this.floodLamps || []).forEach(m => m.material.color.setScalar(0.55 + 0.45 * k));
+  }
   // Rooftops: a dense block of towers around the course. Harbor: container stacks, cranes and moored ships.
   _themeScenery(g, bd, theme) {
     const rnd = mulberry32(theme === 'rooftop' ? 11 : 23), M = this.A.M, gy = THEMES[theme].groundY;
@@ -251,7 +278,7 @@ export class GameController {
     click('ftShare', () => this.shareGhost());
     click('btnTouch', () => { this.touchMode = !this.touchMode; Store.set('apex.touch', this.touchMode); this._syncButtons(); });
     click('tbAuto', () => { I.autoAccel = !I.autoAccel; Store.set('apex.auto', I.autoAccel); this._syncButtons(); });
-    click('btnTune', () => $('drawer').classList.toggle('open'));
+    click('btnTune', () => this.pause());
     click('tuneClose', () => $('drawer').classList.remove('open'));
     click('tuneReset', () => { Object.assign(this.tuning, DEFAULT_TUNING); Store.set('apex.tuning', this.tuning); for (const k in this.tuneInputs) { this.tuneInputs[k].inp.value = this.tuning[k]; this.tuneInputs[k].show(); } });
     click('btnCode', () => { $('drawer').classList.remove('open'); $('codeText').value = this.exportCode(); $('codeErr').textContent = ''; $('codeModal').classList.remove('hidden'); });
@@ -270,8 +297,8 @@ export class GameController {
     // while racing the toolbar is tucked against the left edge: the first tap only slides it out
     const tl = $('tl');
     tl.addEventListener('click', e => {
-      if (!document.body.classList.contains('racing') || tl.classList.contains('peek')) { this._peek(); return; }
-      e.stopPropagation(); e.preventDefault(); this._peek();
+      if (!document.body.classList.contains('racing') || tl.classList.contains('peek')) return;
+      e.stopPropagation(); e.preventDefault(); this.pause(); // tucked toolbar while racing: one tap opens the pause menu
     }, true);
     $('trackSel').addEventListener('change', e => {
       this.audio.init(); const v = e.target.value; e.target.blur(); $('drawer').classList.remove('open');
@@ -302,7 +329,7 @@ export class GameController {
     sel.appendChild(new Option('＋ Generate new track…', '__gen'));
     sel.value = this.trackId || 'stadium-loop';
   }
-  findTrack(id) { return BUILTIN_TRACKS.find(t => t.id === id) || this.customTracks.find(t => t.id === id); }
+  findTrack(id) { if (id === 'tutorial') return { id: 'tutorial', def: TUTORIAL_DEF }; return BUILTIN_TRACKS.find(t => t.id === id) || this.customTracks.find(t => t.id === id); }
   exportCode() { return b64enc(JSON.stringify(this.track.def)); }
   importCode(str) {
     const s = (str || '').trim(); if (!s) throw new Error('Paste a track code first.');
@@ -349,9 +376,10 @@ export class GameController {
   }
 
   _capCustom() {
-    const gen = this.customTracks.filter(t => t.id.startsWith('gen-')), mine = this.customTracks.filter(t => t.id.startsWith('edit-')), imp = this.customTracks.filter(t => !t.id.startsWith('gen-') && !t.id.startsWith('edit-'));
-    while (gen.length > 12) gen.shift(); while (imp.length > 8) imp.shift(); while (mine.length > 30) mine.shift();
-    this.customTracks = [...imp, ...gen, ...mine];
+    const by = p => this.customTracks.filter(t => t.id.startsWith(p));
+    const gen = by('gen-'), mine = by('edit-'), daily = by('daily-'), imp = this.customTracks.filter(t => !/^(gen|edit|daily)-/.test(t.id));
+    while (gen.length > 12) gen.shift(); while (imp.length > 8) imp.shift(); while (mine.length > 30) mine.shift(); while (daily.length > 7) daily.shift();
+    this.customTracks = [...imp, ...gen, ...mine, ...daily];
   }
   // Edit the loaded track: own tracks in place, anything else as a copy.
   editCurrent() {
@@ -381,7 +409,44 @@ export class GameController {
   }
   startFromSplash() {
     if (this.state !== 'intro') return;
-    this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); this.restart(true);
+    this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); this.menus.showHome();
+  }
+  ensureDaily() {
+    const d = dailyInfo(), id = 'daily-' + d.key;
+    if (!this.customTracks.some(t => t.id === id)) {
+      const g = generateTrack(d.seed, d.diff, d.len, d.type, d.theme);
+      g.def.name = `Daily · ${d.label}`;
+      this.customTracks.push({ id, def: g.def, author: g.author, daily: d.key }); this._capCustom(); Store.set('apex.custom', this.customTracks);
+    }
+    return id;
+  }
+  haptic(p) { if (this.hapticsOn && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { /* not supported */ } }
+  /* ---------- pause / settings / back ---------- */
+  pause() {
+    if (!['running', 'countdown', 'ready', 'finished'].includes(this.state)) { this.openSettings(); return; }
+    this.prevState = this.state; this.state = 'paused'; this.audio.duckMusic(0.35); this.menus.openPause();
+  }
+  resume() {
+    if (this.state !== 'paused') return;
+    this.menus.closePause(); this.state = this.prevState; this.audio.duckMusic(1); this.$('drawer').classList.remove('open');
+    if (this.state === 'running') this._wake(true);
+  }
+  openSettings() { this.$('drawer').classList.add('open'); }
+  // Android back gesture / browser back: close the top layer instead of leaving the app.
+  _initBack() {
+    history.replaceState({ apex: 0 }, ''); history.pushState({ apex: 1 }, '');
+    addEventListener('popstate', () => { if (this._onBack()) history.pushState({ apex: 1 }, ''); });
+  }
+  _onBack() {
+    const $ = this.$;
+    for (const id of ['codeModal', 'genModal', 'edSaveModal']) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); return true; }
+    if ($('drawer').classList.contains('open')) { $('drawer').classList.remove('open'); return true; }
+    if (this.state === 'editor') { this.editor.close(false); this.menus.showHome(); return true; }
+    if (this.state === 'paused') { this.resume(); return true; }
+    if (['running', 'countdown', 'ready', 'finished', 'replay'].includes(this.state)) { if (this.state === 'replay') this.endReplay(); this.pause(); return true; }
+    if (this.state === 'menu' && this.menus.pane !== 'home') { this.menus.show('home'); return true; }
+    if (this.state === 'menu') { this.menus.exitToTitle(); return true; }
+    return false; // on the title screen: let the gesture leave the app
   }
   _medalsFor(entry) {
     if (entry.author && !this.track.closed) return medalTimes(entry.author);
@@ -485,6 +550,7 @@ export class GameController {
 
   /* ---------- race flow ---------- */
   restart(countdown) {
+    if (this.menus) { this.menus.closePause(); this.menus.hide(); } this.audio.duckMusic && this.audio.duckMusic(1);
     if (this._booted) { this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); } // any real (re)start leaves the splash
     if (this.state === 'replay') this.$('replayBar').classList.add('hidden');
     const sp = this.track.spawn(); this.physics.reset(sp.pos, sp.yaw);
@@ -514,11 +580,11 @@ export class GameController {
   step() {
     const inp = this.lastInp = this.input.sample(this.touchMode), P = this.physics;
     switch (this.state) {
-      case 'intro': case 'replay': case 'editor': return;
+      case 'intro': case 'replay': case 'editor': case 'menu': case 'paused': return;
       case 'countdown': {
         this.cd -= DT; const n = Math.ceil(this.cd);
-        if (n > 0 && n !== this.cdShown) { this.cdShown = n; this._count(String(n), false, 1); this.audio.count(); }
-        if (this.cd <= 0) { this.state = 'ready'; this._count('GO!', true, 0.9); this.audio.go(); }
+        if (n > 0 && n !== this.cdShown) { this.cdShown = n; this._count(String(n), false, 1); this.audio.count(); this.haptic(10); }
+        if (this.cd <= 0) { this.state = 'ready'; this._count('GO!', true, 0.9); this.audio.go(); this.haptic(40); }
         return;
       }
       case 'ready':
@@ -545,11 +611,12 @@ export class GameController {
       const water = th.ground === 'water';
       this.trapT = water ? 0.7 : 0.9;
       if (water) { this.fxQ.push(['splash', P.pos.x, this.track.groundY + 0.2, P.pos.z, 60]); this.audio.splash(); }
+      this.haptic([30, 40, 30]);
       this._msg(water ? 'SPLASH!' : 'FELL!', 1.2);
     }
   }
   _cpFx() {
-    const P = this.physics; this.cpSpeed = Math.max(0, P.vf);
+    const P = this.physics; this.cpSpeed = Math.max(0, P.vf); this.haptic(25);
     this.fxQ.push(['burst', P.pos.x, P.pos.y + 1, P.pos.z]);
     const f = this.$('flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
   }
@@ -558,7 +625,10 @@ export class GameController {
     if (e.wall > 4) this.fxQ.push(['spark', P.pos.x, P.pos.y + 0.4, P.pos.z, Math.min(28, 6 + e.wall), e.wall]);
     if (e.land > 5) this.fxQ.push(['land', P.pos.x, P.pos.y + 0.1, P.pos.z, 18, e.land]);
     if (e.boost) this.fxQ.push(['boost', e.boost === 'turbo' ? 0.7 : 0.35]);
-    if (e.boost) this.audio.whoosh(e.boost === 'turbo');
+    if (e.boost) { this.audio.whoosh(e.boost === 'turbo'); this.haptic(e.boost === 'turbo' ? 22 : 12); }
+    const now = performance.now();
+    if (e.wall > 6 && now - (this._hapT || 0) > 140) { this.haptic(Math.min(45, 8 + e.wall * 1.2)); this._hapT = now; }
+    if (e.land > 6) { this.haptic(Math.min(35, 8 + e.land)); this._tutLanded = true; }
     if (e.fall) this._msg('Too slow for the loop!', 1.6);
     if (e.wall > 7) this.audio.thump(Math.min(1, e.wall / 30));
     if (e.land > 6) this.audio.thump(Math.min(1, e.land / 25));
@@ -615,7 +685,11 @@ export class GameController {
       $('ftLaps').innerHTML = this.lapTimes.map((lt, i) => `<span class="${lt === best ? 'best' : ''}">L${i + 1} ${fmtTime(lt)}</span>`).join('');
     } else $('ftLaps').innerHTML = '';
     this._delta(old ? fmtDelta(t - old.time) : fmtTime(t), old ? (t <= old.time ? 'good' : 'bad') : 'neutral', 4);
-    this.el.finish.classList.remove('hidden'); this.audio.fanfare(isPB);
+    this.el.finish.classList.remove('hidden'); this.audio.fanfare(isPB); this.haptic(isPB ? [40, 60, 40, 60, 90] : [40, 60, 90]);
+    if (this.entry && this.entry.daily) { // daily challenge history
+      const hist = Store.get('apex.daily', {}), cur = hist[this.entry.daily];
+      if (!cur || t < cur.time) { hist[this.entry.daily] = { time: t, medal: medalFor(t, this.medals) }; Store.set('apex.daily', hist); }
+    }
   }
 
   /* ---------- replay ---------- */
@@ -704,6 +778,66 @@ export class GameController {
     }
   }
 
+  _fps(dt) {
+    if (!this.fpsOn) return;
+    this._fpsAcc = (this._fpsAcc || 0) + dt; this._fpsN = (this._fpsN || 0) + 1;
+    if (this._fpsAcc >= 0.5) { this.el.fps.textContent = Math.round(this._fpsN / this._fpsAcc) + ' fps'; this._fpsAcc = 0; this._fpsN = 0; }
+  }
+  _musicState() {
+    if (!this.audio.ctx) return;
+    const want = ['intro', 'menu', 'editor'].includes(this.state) ? 'menu' : 'race';
+    if (this.music.mode !== want) this.music.play(want);
+  }
+  _tutBlock() { const b = this.physics.groundBlock; if (b) this._tutMax = Math.max(this._tutMax || 0, b.idx); return this._tutMax || 0; }
+  /* ---------- settings panel ---------- */
+  _settingsUI() {
+    const $ = this.$, I = this.input, A = this.audio;
+    this.el.fps = $('fps');
+    $('setTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; this._setTab(b.dataset.t); });
+    this._setTab('controls');
+    const tog = (id, f) => $(id).addEventListener('click', e => { e.stopPropagation(); f(); this._syncSettings(); });
+    tog('btnAutoAcc', () => { I.autoAccel = !I.autoAccel; Store.set('apex.auto', I.autoAccel); this._syncButtons(); });
+    tog('btnTilt', async () => { const ok = await I.setTilt(!I.tilt.on); if (!ok && !I.tilt.on) this._msg('Tilt steering is off (no motion sensor access)', 2); this._syncSettings(); });
+    tog('btnTiltInv', () => { I.tilt.inv = !I.tilt.inv; Store.set('apex.tiltInv', I.tilt.inv); });
+    tog('btnHaptics', () => { this.hapticsOn = !this.hapticsOn; Store.set('apex.haptics', this.hapticsOn); this.haptic(30); });
+    tog('btnFps', () => { this.fpsOn = !this.fpsOn; Store.set('apex.fps', this.fpsOn); $('fps').classList.toggle('hidden', !this.fpsOn); });
+    $('tiltSens').value = I.tilt.sens;
+    $('tiltSens').addEventListener('input', e => { I.tilt.sens = +e.target.value; Store.set('apex.tiltSens', I.tilt.sens); this._syncSettings(); });
+    for (const [id, k] of [['volMaster', 'master'], ['volMusic', 'music'], ['volSfx', 'sfx']]) {
+      $(id).value = Math.round(A.vol[k] * 100);
+      $(id).addEventListener('input', e => { A.setVolume(k, e.target.value / 100); this._syncSettings(); });
+    }
+    $('gfxPreset').addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.setPreset(b.dataset.v); });
+    $('todSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; this.todKey = b.dataset.v; Store.set('apex.tod', this.todKey); applyTod(this, this.todKey); this._applyFloods(); this._syncSettings(); });
+    this.hapticsOn = Store.get('apex.haptics', true) !== false; this.fpsOn = !!Store.get('apex.fps', false); $('fps').classList.toggle('hidden', !this.fpsOn);
+    this.gfx = Store.get('apex.gfx', 'balanced'); this._applyPresetRes();
+    this._syncSettings();
+  }
+  _setTab(t) {
+    this.$('setTabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+    document.querySelectorAll('#drawer .sset').forEach(s => s.classList.toggle('hidden', s.dataset.s !== t));
+  }
+  _syncSettings() {
+    const $ = this.$, I = this.input, A = this.audio;
+    $('btnAutoAcc').classList.toggle('active', I.autoAccel); $('btnTilt').classList.toggle('active', I.tilt.on);
+    $('btnTiltInv').classList.toggle('active', I.tilt.inv); $('btnHaptics').classList.toggle('active', this.hapticsOn); $('btnFps').classList.toggle('active', this.fpsOn);
+    $('tiltVal').textContent = I.tilt.sens + '°';
+    $('volMasterV').textContent = Math.round(A.vol.master * 100) + '%'; $('volMusicV').textContent = Math.round(A.vol.music * 100) + '%'; $('volSfxV').textContent = Math.round(A.vol.sfx * 100) + '%';
+    $('gfxPreset').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === this.gfx));
+    $('todSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === this.todKey));
+    document.body.classList.toggle('tilting', I.tilt.on);
+  }
+  // Presets: resolution budget, shadow map size, shadows and effects in one tap (individual toggles still work after).
+  setPreset(p) {
+    this.gfx = p; Store.set('apex.gfx', p);
+    const cfg = { performance: [false, false, 1024], balanced: [true, true, 1024], quality: [true, true, 2048] }[p];
+    const sh = this.sun.shadow; sh.mapSize.set(cfg[2], cfg[2]); if (sh.map) { sh.map.dispose(); sh.map = null; }
+    this.setShadows(cfg[0]); this.setFx(cfg[1]); this._applyPresetRes(); this._syncSettings();
+  }
+  _applyPresetRes() {
+    GameController.budget = { performance: [1.4e6, 1.25], balanced: [2.6e6, 1.75], quality: [3.8e6, 2] }[this.gfx] || [2.6e6, 1.75];
+    this._resize();
+  }
   /* ---------- HUD helpers ---------- */
   // Analogue dial (0-400 km/h, 270° sweep) with needle, speed arc, boost ring and the digital readout inside.
   _gauge(kmh, boost, turbo) {
@@ -738,7 +872,7 @@ export class GameController {
   _count(text, go = false, dur = 0) { this.el.count.textContent = text; this.el.count.classList.toggle('go', go); this.countT = dur; }
   _delta(text, cls, dur) { const d = this.el.delta; d.textContent = text; d.className = cls ? 'show ' + cls : ''; this.deltaT = dur; }
   // Cap the drawing buffer at ~2.6 megapixels so big tablet screens keep their frame rate.
-  static pixelRatio() { return Math.max(1, Math.min(window.devicePixelRatio || 1, 1.75, Math.sqrt(2.6e6 / (innerWidth * innerHeight)))); }
+  static pixelRatio() { const [px, cap] = GameController.budget || [2.6e6, 1.75]; return Math.max(1, Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(px / (innerWidth * innerHeight)))); }
   _resize() { this.renderer.setPixelRatio(GameController.pixelRatio()); this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.fx && this.fx.resize(); }
   setShadows(on) {
     this.shadowsOn = on; Store.set('apex.shadows', on); this.renderer.shadowMap.enabled = on;
@@ -760,9 +894,12 @@ export class GameController {
     if (this.state === 'editor') {
       this.editor.frame(dt); this.sky.material.uniforms.time.value += dt;
       this.ghostCar.root.visible = false; this.rivalCar.root.visible = false; this.shadow.visible = false;
-      if (this.shadowsOn) { this.sun.target.position.set(this.editor.cam.tx, 0, this.editor.cam.tz); this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 200); }
+      if (this.shadowsOn) { this.sun.target.position.set(this.editor.cam.tx, 0, this.editor.cam.tz); this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunDir, 200); }
       this.renderer.render(this.scene, this.camera); return;
     }
+    this._fps(dt); this._musicState();
+    if (this.state === 'paused') dt = 0; // freeze effects, sky and camera; the clock is frozen because step() idles
+    this.tutorial.update(dt);
     const P = this.physics, T = this.tuning, active = this.state === 'running' || this.state === 'finished', replay = this.state === 'replay';
     if (!active) alpha = 0;
     let speed = P.vel.length();
@@ -794,7 +931,7 @@ export class GameController {
     if (!replay) this._emitFx(dt, speed);
     this.fx.update(dt, speed * 3.6);
     // keep the shadow camera centred on the car
-    if (this.shadowsOn) { this.sun.target.position.copy(_pos); this.sun.position.copy(_pos).addScaledVector(SUN_DIR, 200); }
+    if (this.shadowsOn) { this.sun.target.position.copy(_pos); this.sun.position.copy(_pos).addScaledVector(this.sunDir, 200); }
     if (replay) this._replayCamera(dt); else this._camera(dt);
     this.fx.applyShake(this.camera, dt);
     this.A.T.turbo.offset.y = (this.A.T.turbo.offset.y - dt * 2.6) % 1;
@@ -829,7 +966,8 @@ export class GameController {
     this.sky.position.copy(cam.position); this.snapCam = false;
   }
   _camera(dt) {
-    if (this.state === 'intro') { // slow orbit around the car behind the splash screen
+    if (this.state === 'paused') return;
+    if (this.state === 'intro' || this.state === 'menu') { // slow orbit around the car behind the splash screen
       const cam = this.camera; this.attractA += dt * 0.22;
       cam.position.set(_pos.x + Math.sin(this.attractA) * 9.5, _pos.y + 3.2, _pos.z + Math.cos(this.attractA) * 9.5);
       cam.up.set(0, 1, 0); cam.lookAt(_pos.x, _pos.y + 0.9, _pos.z);

@@ -2,13 +2,16 @@ import { clamp, Store } from './constants.js';
 
 /* ===================== AudioEngine ===================== */
 export class AudioEngine {
-  constructor() { this.ctx = null; this.muted = !!Store.get('apex.muted', false); }
+  constructor() { this.ctx = null; this.muted = !!Store.get('apex.muted', false); this.vol = Object.assign({ master: 0.85, music: 0.5, sfx: 0.9 }, Store.get('apex.vol', {})); }
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     const c = this.ctx = new AC();
-    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.8;
-    const comp = c.createDynamicsCompressor(); this.master.connect(comp); comp.connect(c.destination);
+    // buses: effects (master) and music feed the main gain, then a limiter
+    this.main = c.createGain(); this.main.gain.value = this.muted ? 0 : this.vol.master;
+    this.master = c.createGain(); this.master.gain.value = this.vol.sfx;
+    this.musicBus = c.createGain(); this.musicBus.gain.value = this.vol.music * 0.6;
+    const comp = c.createDynamicsCompressor(); this.master.connect(this.main); this.musicBus.connect(this.main); this.main.connect(comp); comp.connect(c.destination);
     const nb = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = nb.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.noiseBuf = nb;
@@ -25,7 +28,14 @@ export class AudioEngine {
     this.scrGain = c.createGain(); this.scrGain.gain.value = 0;
     this.scr.connect(this.scrBP); this.scrBP.connect(this.scrGain); this.scrGain.connect(this.master); this.scr.start();
   }
-  setMuted(m) { this.muted = m; Store.set('apex.muted', m); if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.02); }
+  setMuted(m) { this.muted = m; Store.set('apex.muted', m); if (this.main) this.main.gain.setTargetAtTime(m ? 0 : this.vol.master, this.ctx.currentTime, 0.02); }
+  setVolume(k, v) {
+    this.vol[k] = v; Store.set('apex.vol', this.vol); if (!this.ctx) return; const t = this.ctx.currentTime;
+    if (k === 'master' && !this.muted) this.main.gain.setTargetAtTime(v, t, 0.02);
+    if (k === 'sfx') this.master.gain.setTargetAtTime(v, t, 0.02);
+    if (k === 'music') this.musicBus.gain.setTargetAtTime(v * 0.6 * (this.duck || 1), t, 0.05);
+  }
+  duckMusic(f) { this.duck = f; if (this.ctx) this.musicBus.gain.setTargetAtTime(this.vol.music * 0.6 * f, this.ctx.currentTime, 0.2); }
   suspend(s) { if (!this.ctx) return; if (s) this.ctx.suspend(); else this.ctx.resume(); }
   update(speedN, throttle, slip, grounded, active) {
     const c = this.ctx; if (!c) return; const t = c.currentTime;

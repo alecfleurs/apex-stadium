@@ -20,7 +20,13 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - Drifting clouds, distant hill ranges, tree belt, varied skyline
 - **Track editor** (Settings → New track / Edit this track): tap pieces to lay them at the cursor arrow, which then moves to the piece's exit; tap the map to move the cursor, drag to pan, pinch to zoom; turn, levels, erase, undo, curve size, road/dirt/water; test-drive, save with name, theme and laps
 - **Sharing**: share the game link, share any track as a short link (`#t=APXT1…`), share PB ghosts (`#g=APXG1…`)
-- Animated splash screen over an orbiting camera
+- Animated splash screen, then a **main menu**: Play, Daily challenge, Tracks (card browser by category with PB and medal), Generate, Track editor, Records & medals, Tutorial, Settings, Share game, Exit
+- **Pause menu** on the settings button (and the Android back gesture): Resume, Restart, Respawn, Edit / Share track, Settings, Main menu. Auto-pause when the app is switched away or the phone is turned upright
+- **Daily challenge**: one seeded track per day (difficulty, theme and sprint/circuit rotate), personal history and streak
+- **Tutorial**: 7 interactive steps on a practice track
+- Settings in tabs: Controls (camera, touch, auto-accelerate, **tilt steering** with sensitivity and invert, **vibration**), Graphics (Performance / Balanced / Quality presets, **time of day** Auto / Day / Sunset / Night, shadows, effects, FPS), Audio (master, **music**, effects), Car tuning
+- Procedural synth soundtrack (menu and race), no audio files
+- Editor extras: Pick (continue from any block), building onto a block replaces it, Select + Copy / Paste segments with rotation, Move start
 - Tablets: HUD scales up on large screens, render resolution capped at ~2.6 MP; gamepads supported (stick/d-pad steer, RT/A gas, LT/B brake, X respawn, Y restart, Back camera); phones in portrait get a rotate hint
 - Minimal HUD: analogue + digital speedometer top right, toolbar tucks to the left edge while racing (tap to slide it out), track picker and generator in Settings
 - Real-time shadows, drift smoke, dirt dust, sparks, exhaust flames, skid marks, checkpoint flash, speed streaks and camera shake (Shadows / Effects toggles in Settings)
@@ -53,6 +59,9 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/GhostShare.js` | compact ghost share codes |
 | `src/Effects.js` | particles, skid marks, speed streaks, camera shake |
 | `src/Editor.js` | touch track editor |
+| `src/Menu.js` | main menu, track browser, records, pause menu, tutorial, daily challenge |
+| `src/Music.js` | procedural soundtrack |
+| `src/TimeOfDay.js` | day / sunset / night presets |
 | `src/themes.js` | stadium / rooftop / harbor settings |
 
 ## Develop

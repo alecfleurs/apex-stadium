@@ -26,9 +26,19 @@ const PALETTE = [
   { tok: 'OR', label: 'Loop R', icon: ico('<path d="M26 26h-8a8 8 0 1 1 8-8"/><path d="M26 18v8"/>') },
   { tok: 'WL', label: 'Wall L', icon: ico('<path d="M24 28V20C24 12 18 6 8 6"/><path d="M28 28V18" stroke-width="1.6"/>') },
   { tok: 'WR', label: 'Wall R', icon: ico('<path d="M8 28V20C8 12 14 6 24 6"/><path d="M4 28V18" stroke-width="1.6"/>') },
-  { tok: 'ST', label: 'Start', icon: ico('<path d="M8 28V5"/><path d="M8 6h16l-4 5 4 5H8"/>') }
+  { tok: 'ST', label: 'Move start', icon: ico('<path d="M8 28V5"/><path d="M8 6h16l-4 5 4 5H8"/>') }
 ];
 const SURF = { road: '', dirt: 'd', water: 'w' };
+
+/* Move a copied segment so its first block lands on the cursor frame, rotating by whole quarter turns. */
+export function transformSegment(defs, from, to) {
+  const q = (((to.d - from.d) % 4) + 4) % 4;
+  const rot = (x, z) => { for (let i = 0; i < q; i++) [x, z] = [z, -x]; return [x, z]; };
+  return defs.map(b => {
+    const [dx, dz] = rot(b.gridPos[0] - from.x, b.gridPos[2] - from.z);
+    return { ...b, gridPos: [to.x + dx, b.gridPos[1] - from.y + to.y, to.z + dz], rotation: ((b.rotation || 0) + q * 90) % 360 };
+  });
+}
 const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 
 export class TrackEditor {
@@ -47,12 +57,14 @@ export class TrackEditor {
     const on = (id, f) => $(id).addEventListener('click', e => { e.stopPropagation(); f(); });
     on('edRotate', () => { this.cursor.d = (this.cursor.d + 1) % 4; this._cursorMoved(); });
     on('edUp', () => this.level(1)); on('edDown', () => this.level(-1));
-    on('edErase', () => { this.tool = this.tool === 'erase' ? 'build' : 'erase'; this._sync(); });
+    const tool = t => () => { this.tool = this.tool === t ? 'build' : t; this.sel = null; this._drawSel(); this._sync(); };
+    on('edErase', tool('erase')); on('edPick', tool('pick')); on('edSelect', tool('select'));
+    on('edCopy', () => this.copy()); on('edPaste', () => this.paste());
     on('edSurface', () => { const k = Object.keys(SURF); this.surface = k[(k.indexOf(this.surface) + 1) % k.length]; this._sync(); });
     on('edSize', () => { this.size = this.size % 3 + 1; this._sync(); });
     on('edUndo', () => this.undo());
     on('edView', () => { this.cam.yaw += Math.PI / 2; });
-    on('edExit', () => this.close());
+    on('edExit', () => { this.close(false); this.g.menus.showHome(); });
     on('edTest', () => this.test());
     on('edSave', () => this.openSave());
     on('edSaveCancel', () => $('edSaveModal').classList.add('hidden'));
@@ -65,6 +77,8 @@ export class TrackEditor {
   _sync() {
     const $ = this.$;
     $('edErase').classList.toggle('active', this.tool === 'erase');
+    $('edPick').classList.toggle('active', this.tool === 'pick'); $('edSelect').classList.toggle('active', this.tool === 'select');
+    $('edCopy').classList.toggle('hidden', !(this.sel && this.sel.length)); $('edPaste').classList.toggle('hidden', !this.clip);
     $('edSurface').querySelector('b').textContent = { road: 'Road', dirt: 'Dirt', water: 'Water' }[this.surface];
     $('edSize').querySelector('b').textContent = 'Size ' + this.size;
     $('edLevel').textContent = 'L' + this.cursor.y;
@@ -87,9 +101,9 @@ export class TrackEditor {
     this.prevTrack = g.trackId;
     this.meta = { id: id || 'edit-' + Date.now().toString(36), name: def ? def.name : 'My track', theme: (def && def.theme) || 'stadium', laps: (def && def.laps) || 3 };
     this.blocks = def ? JSON.parse(JSON.stringify(TrackBuilder.orderBlocks(def.blocks))) : [{ type: 'start', gridPos: [0, 0, 0], rotation: 0 }];
-    this.hist = [];
+    this.hist = []; this.sel = null; this.selA = null;
     this.cursor = this._cursorFromEnd();
-    this.active = true; g.state = 'editor'; g.$('drawer').classList.remove('open');
+    this.active = true; g.state = 'editor'; g.$('drawer').classList.remove('open'); g.menus.hide(); g.menus.closePause();
     document.body.classList.add('editing'); this.$('editor').classList.remove('hidden');
     this.cam.follow = true; this.cam.tx = this.cursor.x * CELL; this.cam.tz = this.cursor.z * CELL;
     this._bindPointers(true);
@@ -99,11 +113,11 @@ export class TrackEditor {
   close(loadPrev = true) {
     this.active = false; this._bindPointers(false);
     document.body.classList.remove('editing', 'erasing'); this.$('editor').classList.add('hidden');
-    this.cursorG.visible = false; this.grid.visible = false;
+    this.cursorG.visible = false; this.grid.visible = false; this.sel = null; this.tool = 'build'; this._drawSel();
     if (loadPrev) this.g.loadTrack(this.g.findTrack(this.prevTrack) ? this.prevTrack : 'stadium-loop', false);
   }
-  _cursorFromEnd() {
-    const last = this.blocks[this.blocks.length - 1];
+  _cursorFromEnd() { return this._exitCursor(this.blocks[this.blocks.length - 1]); }
+  _exitCursor(last) {
     if (!last) return { x: 0, y: 0, z: 0, d: 0 };
     const b = new Block(last, 0), e = b.endPoint(true);
     const t = b.isPath ? b.pathPos(b.len - 0.5, 0) : null, [ax, az] = b.isPath ? b.toWorld(t[0], t[2]) : b.toWorld(...b.pointAt(0.97, 0));
@@ -129,14 +143,18 @@ export class TrackEditor {
     applyToken(st, tok, out);
     if (out.blocks.some(b => b.gridPos[1] < 0) || st.y < 0) { this.g._msg('Can\u2019t build below ground level', 1.6); return; }
     let blocks = this.blocks;
-    if (tok === 'ST') blocks = blocks.filter(b => b.type !== 'start'); // only one start
+    if (tok === 'ST') blocks = blocks.filter(b => b.type !== 'start'); // only one start: placing it moves it
+    const c0 = this.cursor, at = blocks.findIndex(b => b.gridPos[0] === c0.x && b.gridPos[1] === c0.y && b.gridPos[2] === c0.z && b.type !== 'start');
+    let replaced = -1;
+    if (at >= 0) { replaced = at; blocks = blocks.filter((_, i) => i !== at); } // building onto an existing block replaces it
     const taken = [];
     for (const b of blocks) taken.push(...this._spans(b));
     for (const nb of out.blocks) for (const c of this._spans(nb)) {
       if (taken.some(o => o.x === c.x && o.z === c.z && !(o.hi + 2 <= c.lo || c.hi + 2 <= o.lo))) { this.g._msg('That space is taken: erase first, or change level', 1.8); this._flash(); return; }
     }
     this._snapshot();
-    this.blocks = [...blocks, ...out.blocks]; this.cursor = st; this.cam.follow = true;
+    if (replaced >= 0) blocks.splice(replaced, 0, ...out.blocks); else blocks = [...blocks, ...out.blocks];
+    this.blocks = blocks; this.cursor = st; this.cam.follow = true;
     if (navigator.vibrate) navigator.vibrate(8);
     this.g.audio.tone(660, 0.05, { type: 'triangle', vol: 0.06 });
     this._rebuild(); this._sync();
@@ -151,6 +169,50 @@ export class TrackEditor {
     this._snapshot(); this.blocks.splice(best, 1);
     this.g.audio.tone(330, 0.06, { type: 'triangle', vol: 0.06 });
     this._rebuild(); this._sync();
+  }
+  _blockAt(cx, cz) {
+    let best = -1, bd = Infinity;
+    this.blocks.forEach((def, i) => {
+      if (!this._spans(def).some(c => c.x === cx && c.z === cz)) return;
+      const d = Math.abs(def.gridPos[1] - this.cursor.y); if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  }
+  pickAt(cx, cz) {
+    const i = this._blockAt(cx, cz); if (i < 0) return;
+    this.cursor = this._exitCursor(this.blocks[i]); this.tool = 'build'; this._cursorMoved();
+    this.g._msg('Building on from the picked block', 1.4);
+  }
+  selectAt(cx, cz) {
+    const i = this._blockAt(cx, cz); if (i < 0) return;
+    const order = TrackBuilder.orderBlocks(this.blocks), k = order.indexOf(this.blocks[i]);
+    if (!this.selA || this.sel) { this.selA = k; this.sel = null; this.g._msg('Now tap the last block of the segment', 1.6); }
+    else { const a = Math.min(this.selA, k), b = Math.max(this.selA, k); this.sel = order.slice(a, b + 1); this.selA = null; this.g._msg(`${this.sel.length} blocks selected`, 1.4); }
+    this._drawSel(); this._sync();
+  }
+  copy() {
+    if (!this.sel || !this.sel.length) return;
+    const f = this.sel[0];
+    this.clip = { defs: JSON.parse(JSON.stringify(this.sel)), from: { x: f.gridPos[0], y: f.gridPos[1], z: f.gridPos[2], d: Math.round((f.rotation || 0) / 90) % 4 } };
+    this.sel = null; this.tool = 'build'; this._drawSel(); this._sync(); this.g._msg('Copied. Move the arrow and tap Paste.', 1.8);
+  }
+  paste() {
+    if (!this.clip) return;
+    const defs = transformSegment(this.clip.defs, this.clip.from, this.cursor);
+    if (defs.some(b => b.gridPos[1] < 0)) { this.g._msg('Can’t paste below ground level', 1.6); return; }
+    const taken = []; for (const b of this.blocks) taken.push(...this._spans(b));
+    for (const nb of defs) for (const c of this._spans(nb)) if (taken.some(o => o.x === c.x && o.z === c.z && !(o.hi + 2 <= c.lo || c.hi + 2 <= o.lo))) { this.g._msg('No room to paste there', 1.6); this._flash(); return; }
+    const pasted = defs.filter(b => b.type !== 'start');
+    this._snapshot(); this.blocks = [...this.blocks, ...pasted]; this.cursor = this._exitCursor(pasted[pasted.length - 1]); this.cam.follow = true;
+    this._rebuild(); this._sync();
+  }
+  _drawSel() {
+    if (!this.selG) { this.selG = new THREE.Group(); this.g.scene.add(this.selG); this.selMat = new THREE.MeshBasicMaterial({ color: 0xffb21a, transparent: true, opacity: 0.35, depthTest: false }); }
+    this.selG.clear(); this.selG.visible = this.active;
+    for (const d of this.sel || []) for (const c of this._spans(d)) {
+      const m = new THREE.Mesh(this._selGeo || (this._selGeo = new THREE.PlaneGeometry(CELL * 0.9, CELL * 0.9).rotateX(-Math.PI / 2)), this.selMat);
+      m.position.set(c.x * CELL, d.gridPos[1] * LEVEL + 0.6, c.z * CELL); m.renderOrder = 19; this.selG.add(m);
+    }
   }
   level(k) { this.cursor.y = Math.max(0, Math.min(8, this.cursor.y + k)); this._cursorMoved(); }
   _cursorMoved() { this.cam.follow = true; this._placeCursor(); this._sync(); }
@@ -256,6 +318,8 @@ export class TrackEditor {
         if (!p || this.moved || this.ptrs.size) return;
         const cell = this._pick(e.clientX, e.clientY); if (!cell) return;
         if (this.tool === 'erase') this.eraseAt(cell[0], cell[1]);
+        else if (this.tool === 'pick') this.pickAt(cell[0], cell[1]);
+        else if (this.tool === 'select') this.selectAt(cell[0], cell[1]);
         else { this.cursor.x = cell[0]; this.cursor.z = cell[1]; this._cursorMoved(); }
       },
       wheel: e => { e.preventDefault(); this.cam.dist = Math.max(30, Math.min(420, this.cam.dist * (e.deltaY > 0 ? 1.12 : 0.9))); }

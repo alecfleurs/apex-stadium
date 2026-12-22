@@ -54,6 +54,9 @@ export function buildCar(A, ghost = false, ghostColor = 0x40e8ff) {
   mkWheel(0.94, 1.45, 0.36, 0.34, true); mkWheel(-0.94, 1.45, 0.36, 0.34, true);
   mkWheel(0.92, -1.35, 0.39, 0.46, false); mkWheel(-0.92, -1.35, 0.39, 0.46, false);
   if (ghost) root.traverse(o => { if (o.isMesh) o.renderOrder = 2; });
-  return { root, body, wheels, helmet, brakeMat: ghost ? null : brake };
+  // LED running lights on the front wing endplates (they glow brighter at sunset / night)
+  const lamp = ghost ? gm : new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4dc, emissiveIntensity: 0.3 });
+  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.06, 0.08, 0.04), lamp, s * 1.03, 0.28, 3.0);
+  return { root, body, wheels, helmet, brakeMat: ghost ? null : brake, lampMat: lamp };
 }
 
