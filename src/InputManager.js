@@ -35,12 +35,30 @@ export class InputManager {
       if (onZone) { if (e.cancelable) e.preventDefault(); if (ev === 'touchstart') this.emit('any'); }
     }, { passive: false });
   }
+  /* Standard-mapping gamepads (tablets, TV boxes): left stick / d-pad steer, RT or A gas, LT or B brake,
+     X respawn, Y restart, Back/Select camera, Start begins from the splash. */
+  _pad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [], gp = [...pads].find(p => p && p.connected);
+    if (!gp) return null;
+    const b = i => (gp.buttons[i] ? gp.buttons[i].value || (gp.buttons[i].pressed ? 1 : 0) : 0);
+    let steer = gp.axes[0] || 0; if (Math.abs(steer) < 0.15) steer = 0;
+    if (b(14)) steer = -1; if (b(15)) steer = 1;
+    const st = { throttle: b(7) > 0.25 || b(0) > 0.5, brake: b(6) > 0.25 || b(1) > 0.5, steer: Math.max(-1, Math.min(1, steer)) };
+    const prev = this._padPrev || {}, now = { x: b(2) > 0.5, y: b(3) > 0.5, sel: b(8) > 0.5, start: b(9) > 0.5 };
+    if (now.x && !prev.x) this.emit('respawn');
+    if (now.y && !prev.y) this.emit('restart');
+    if (now.sel && !prev.sel) this.emit('camera');
+    if ((now.start && !prev.start) || ((st.throttle || st.brake) && !this._padActive)) this.emit('any');
+    this._padPrev = now; this._padActive = st.throttle || st.brake;
+    return st;
+  }
   sample(touchMode) {
-    const k = this.keys, t = this.touch;
-    const brake = k.has('KeyS') || k.has('ArrowDown') || k.has('Space') || t.brake;
-    let throttle = k.has('KeyW') || k.has('ArrowUp') || t.gas;
+    const k = this.keys, t = this.touch, pad = this._pad();
+    const brake = k.has('KeyS') || k.has('ArrowDown') || k.has('Space') || t.brake || !!(pad && pad.brake);
+    let throttle = k.has('KeyW') || k.has('ArrowUp') || t.gas || !!(pad && pad.throttle);
     if (touchMode && this.autoAccel && !brake) throttle = true;
-    const steer = ((k.has('KeyD') || k.has('ArrowRight') || t.right) ? 1 : 0) - ((k.has('KeyA') || k.has('ArrowLeft') || t.left) ? 1 : 0);
+    let steer = ((k.has('KeyD') || k.has('ArrowRight') || t.right) ? 1 : 0) - ((k.has('KeyA') || k.has('ArrowLeft') || t.left) ? 1 : 0);
+    if (!steer && pad) steer = pad.steer;
     return { throttle, brake, steer };
   }
 }

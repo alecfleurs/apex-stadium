@@ -71,3 +71,13 @@ export async function decodeGhost(code) {
   }
   return { trackRef, laps, time, frames };
 }
+
+/* Track links: "APXT1." + base64url(deflate-raw(JSON of the track definition)). */
+const TPREFIX = 'APXT1.';
+export async function encodeTrack(def) { return TPREFIX + toB64url(await deflate(new TextEncoder().encode(JSON.stringify(def)))); }
+export async function decodeTrack(code) {
+  let s = String(code || '').trim(); const h = s.indexOf('#t='); if (h >= 0) s = s.slice(h + 3);
+  if (!s.startsWith(TPREFIX)) throw new Error('Not a track link.');
+  try { return JSON.parse(new TextDecoder().decode(await inflate(fromB64url(s.slice(TPREFIX.length))))); }
+  catch (e) { throw new Error('Track link is damaged or incomplete.'); }
+}

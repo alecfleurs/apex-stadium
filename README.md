@@ -18,6 +18,10 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - **Water** puddles: an elliptical patch on one side of the road (alternating sides); drive around it to keep your speed
 - Physically based materials with sky reflections, clear-coat paint, analytic surface normals for smooth curves and banks
 - Drifting clouds, distant hill ranges, tree belt, varied skyline
+- **Track editor** (Settings → New track / Edit this track): tap pieces to lay them at the cursor arrow, which then moves to the piece's exit; tap the map to move the cursor, drag to pan, pinch to zoom; turn, levels, erase, undo, curve size, road/dirt/water; test-drive, save with name, theme and laps
+- **Sharing**: share the game link, share any track as a short link (`#t=APXT1…`), share PB ghosts (`#g=APXG1…`)
+- Animated splash screen over an orbiting camera
+- Tablets: HUD scales up on large screens, render resolution capped at ~2.6 MP; gamepads supported (stick/d-pad steer, RT/A gas, LT/B brake, X respawn, Y restart, Back camera); phones in portrait get a rotate hint
 - Minimal HUD: analogue + digital speedometer top right, toolbar tucks to the left edge while racing (tap to slide it out), track picker and generator in Settings
 - Real-time shadows, drift smoke, dirt dust, sparks, exhaust flames, skid marks, checkpoint flash, speed streaks and camera shake (Shadows / Effects toggles in Settings)
 - Ghost of your personal best, checkpoint split deltas, millisecond timing
@@ -48,6 +52,8 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/GhostRecorder.js`, `src/AudioEngine.js`, `src/InputManager.js` | ghosts, Web Audio synth, input |
 | `src/GhostShare.js` | compact ghost share codes |
 | `src/Effects.js` | particles, skid marks, speed streaks, camera shake |
+| `src/Editor.js` | touch track editor |
+| `src/themes.js` | stadium / rooftop / harbor settings |
 
 ## Develop
 ```

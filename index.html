@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Apex Stadium · Time Trial</title>
 </head>
-<body>
+<body class="onsplash">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="flash"></div>
@@ -51,6 +51,12 @@
   <div class="dh"><b>Settings</b><button class="btn" id="tuneClose" title="Close">✕</button></div>
   <label class="flabel">Track</label>
   <div class="trackrow"><select id="trackSel" class="sel" aria-label="Track"></select><button class="pill acc" id="btnGen">Generate…</button></div>
+  <div class="trackrow2">
+    <button class="pill" id="btnEditTrack">✎ Edit this track</button>
+    <button class="pill" id="btnNewTrack">＋ New track</button>
+    <button class="pill" id="btnShareTrack">Share track</button>
+    <button class="pill" id="btnShareGame">Share game</button>
+  </div>
   <div class="dgrid">
     <button class="dbtn" id="btnCam"><i></i><span>Camera <small>(C)</small></span></button>
     <button class="dbtn" id="btnTouch"><i></i><span>Touch controls</span></button>
@@ -95,6 +101,53 @@
     <div class="row"><button class="pill" id="genClose" type="button">Cancel</button><button class="pill acc" id="genGo" type="button">Generate &amp; drive</button></div>
   </div>
 </div>
+
+<div id="editor" class="hidden">
+  <div id="edTop">
+    <button class="pill" id="edExit">✕ Exit</button>
+    <span id="edStatus"></span>
+    <button class="pill" id="edUndo">↶ Undo</button>
+    <button class="pill" id="edSave">Save</button>
+    <button class="pill acc" id="edTest">▶ Test</button>
+  </div>
+  <div id="edSide">
+    <button class="edb" id="edRotate" title="Turn the cursor">↻<b>Turn</b></button>
+    <button class="edb" id="edUp" title="Level up">▲<b>Up</b></button>
+    <span id="edLevel">L0</span>
+    <button class="edb" id="edDown" title="Level down">▼<b>Down</b></button>
+    <button class="edb" id="edSize" title="Curve size">◜<b>Size 2</b></button>
+    <button class="edb" id="edSurface" title="Surface">▦<b>Road</b></button>
+    <button class="edb" id="edErase" title="Erase mode">⌫<b>Erase</b></button>
+    <button class="edb" id="edView" title="Rotate view">⟳<b>View</b></button>
+  </div>
+  <div id="edPalette"></div>
+  <div id="edHint">Tap a piece to place it at the arrow · tap the map to move the arrow · drag to pan · pinch to zoom</div>
+</div>
+
+<div id="edSaveModal" class="modal hidden">
+  <div class="card">
+    <h3>Save track</h3>
+    <label class="flabel">Name</label>
+    <div class="seedrow"><input id="edName" maxlength="40" autocomplete="off" spellcheck="false" style="text-transform:none;letter-spacing:0;font:700 16px system-ui"></div>
+    <label class="flabel">Theme</label><div class="segs" id="edTheme"></div>
+    <div id="edLapsRow"><label class="flabel">Laps</label><div class="segs" id="edLaps"><button type="button" data-v="1">1</button><button type="button" data-v="3">3</button><button type="button" data-v="5">5</button></div></div>
+    <div class="err" id="edSaveErr"></div>
+    <div class="row"><button class="pill" id="edSaveCancel">Cancel</button><button class="pill" id="edShare">Share link</button><button class="pill acc" id="edSaveOk">Save</button></div>
+  </div>
+</div>
+
+<div id="splash">
+  <div class="sp-streaks"></div>
+  <div class="sp-center">
+    <div class="sp-logo"><span class="sp-a">APEX</span><span class="sp-b">STADIUM</span></div>
+    <div class="sp-tag">Time attack · Ghost duels · Loops &amp; wall-rides · Track editor</div>
+    <div class="sp-tap">Tap to start</div>
+  </div>
+  <svg class="sp-car" viewBox="0 0 220 60"><g fill="none" stroke-linecap="round"><path d="M-120 34h110M-90 42h80M-140 26h90" stroke="rgba(41,211,255,.7)" stroke-width="3"/></g><path d="M8 40h20l10-10h40l14-10h30l6 10h40l14 8v6l-10 2H8z" fill="#e3141f"/><path d="M108 20h26l4 8h-34z" fill="#17191d"/><circle cx="46" cy="46" r="10" fill="#111"/><circle cx="46" cy="46" r="4" fill="#c3cad2"/><circle cx="168" cy="46" r="10" fill="#111"/><circle cx="168" cy="46" r="4" fill="#c3cad2"/><path d="M192 36h22v4h-22z" fill="#16c1d8"/><path d="M4 26h18v6H4z" fill="#16c1d8"/></svg>
+  <div class="sp-foot"><button class="pill" id="spShare">Share game</button><span id="spVer"></span></div>
+  <div class="sp-checker"></div>
+</div>
+<div id="rotateHint"><div>⟳</div>Turn your phone sideways to race</div>
 
 <div id="touch">
   <div class="tz" id="tzLeft"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 5l-8 7 8 7z"/></svg></div>

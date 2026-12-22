@@ -20,7 +20,7 @@ export function seedToInt(s) { let h = 2166136261; s = String(s); for (let i = 0
 export function randomSeed() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
 
 /* Apply one token to a turtle state. Returns the blocks and the cells they reserve. */
-function applyToken(st, tok, out) {
+export function applyToken(st, tok, out) {
   const [fx, fz] = DIRS[st.d];
   let surface = null;
   if (tok.length > 1 && tok.endsWith('d')) { surface = 'dirt'; tok = tok.slice(0, -1); } // e.g. "Sd", "R2d" = dirt surface

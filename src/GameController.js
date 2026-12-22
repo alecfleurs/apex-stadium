@@ -10,7 +10,9 @@ import { PhysicsEngine } from './PhysicsEngine.js';
 import { GhostRecorder } from './GhostRecorder.js';
 import { Effects } from './Effects.js';
 import { THEMES } from './themes.js';
-import { encodeGhost, decodeGhost } from './GhostShare.js';
+import { encodeGhost, decodeGhost, encodeTrack, decodeTrack } from './GhostShare.js';
+import { TrackEditor } from './Editor.js';
+import { APP_VERSION } from './version.js';
 import { AudioEngine } from './AudioEngine.js';
 import { InputManager } from './InputManager.js';
 
@@ -25,7 +27,7 @@ export class GameController {
   constructor() {
     this.canvas = document.getElementById('gl');
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75)); r.setSize(innerWidth, innerHeight, false);
+    r.setPixelRatio(GameController.pixelRatio()); r.setSize(innerWidth, innerHeight, false);
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.NoToneMapping;
     this.shadowsOn = Store.get('apex.shadows', true) !== false; this.fxOn = Store.get('apex.fx', true) !== false;
     r.shadowMap.enabled = this.shadowsOn; r.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -56,7 +58,9 @@ export class GameController {
     this._ui(); this._bind();
     const last = Store.get('apex.lastTrack', 'stadium-loop');
     this.loadTrack(this.findTrack(last) ? last : 'stadium-loop', false);
-    this.state = 'intro'; this._msg('Tap or press any key to start');
+    this.state = 'intro'; this._msg(''); this.attractA = 0;
+    this.editor = new TrackEditor(this);
+    this.$('spVer').textContent = 'v' + APP_VERSION; this._booted = true;
     addEventListener('resize', () => this._resize());
     document.addEventListener('visibilitychange', () => { this.audio.suspend(document.hidden); if (!document.hidden && this.state !== 'intro') this._wake(true); });
     this.last = performance.now(); this.acc = 0; this.frame = this.frame.bind(this); requestAnimationFrame(this.frame);
@@ -257,6 +261,7 @@ export class GameController {
       const txt = $('codeText').value;
       try {
         if (txt.includes('APXG1.')) { $('codeErr').textContent = 'Loading ghost…'; await this.importGhost(txt); }
+        else if (txt.includes('APXT1.')) await this.importTrackLink(txt);
         else this.importCode(txt);
         $('codeModal').classList.add('hidden'); $('codeErr').textContent = '';
       } catch (e) { $('codeErr').textContent = e.message; }
@@ -274,11 +279,17 @@ export class GameController {
       this.loadTrack(v, true);
     });
     this._bindGenerator();
-    I.on('any', () => { this.audio.init(); if (this.state === 'intro') this.restart(true); });
-    I.on('restart', () => this.quickRestart());
-    I.on('camera', () => this.toggleCam());
-    I.on('respawn', () => this.respawn());
-    this.canvas.addEventListener('pointerdown', () => { this.audio.init(); if (this.state === 'intro') this.restart(true); });
+    const ed = () => this.state === 'editor';
+    I.on('any', () => { this.audio.init(); if (this.state === 'intro') this.startFromSplash(); });
+    I.on('restart', () => { if (!ed()) this.quickRestart(); });
+    I.on('camera', () => { if (!ed()) this.toggleCam(); });
+    I.on('respawn', () => { if (!ed()) this.respawn(); });
+    $('splash').addEventListener('click', e => { if (e.target.closest('#spShare')) return; this.audio.init(); this.startFromSplash(); });
+    click('spShare', () => this.shareGame());
+    click('btnShareGame', () => this.shareGame());
+    click('btnShareTrack', () => this.shareTrack(this.track.def));
+    click('btnNewTrack', () => this.editor.open(null, null));
+    click('btnEditTrack', () => this.editCurrent());
     I.bindTouch({ left: $('tzLeft'), right: $('tzRight'), gas: $('tzGas'), brake: $('tzBrake') });
   }
   _populateTracks() {
@@ -286,7 +297,8 @@ export class GameController {
     const group = (label, items) => { if (!items.length) return; const g = document.createElement('optgroup'); g.label = label; items.forEach(([txt, id]) => g.appendChild(new Option(txt, id))); sel.appendChild(g); };
     group('Built-in', BUILTIN_TRACKS.map(t => [t.label, t.id]));
     group('Generated', this.customTracks.filter(t => t.id.startsWith('gen-')).map(t => [t.def.name, t.id]).reverse());
-    group('Imported', this.customTracks.filter(t => !t.id.startsWith('gen-')).map(t => [t.def.name, t.id]).reverse());
+    group('My tracks', this.customTracks.filter(t => t.id.startsWith('edit-')).map(t => [t.def.name, t.id]).reverse());
+    group('Imported', this.customTracks.filter(t => !t.id.startsWith('gen-') && !t.id.startsWith('edit-')).map(t => [t.def.name, t.id]).reverse());
     sel.appendChild(new Option('＋ Generate new track…', '__gen'));
     sel.value = this.trackId || 'stadium-loop';
   }
@@ -337,9 +349,39 @@ export class GameController {
   }
 
   _capCustom() {
-    const gen = this.customTracks.filter(t => t.id.startsWith('gen-')), imp = this.customTracks.filter(t => !t.id.startsWith('gen-'));
-    while (gen.length > 12) gen.shift(); while (imp.length > 8) imp.shift();
-    this.customTracks = [...imp, ...gen];
+    const gen = this.customTracks.filter(t => t.id.startsWith('gen-')), mine = this.customTracks.filter(t => t.id.startsWith('edit-')), imp = this.customTracks.filter(t => !t.id.startsWith('gen-') && !t.id.startsWith('edit-'));
+    while (gen.length > 12) gen.shift(); while (imp.length > 8) imp.shift(); while (mine.length > 30) mine.shift();
+    this.customTracks = [...imp, ...gen, ...mine];
+  }
+  // Edit the loaded track: own tracks in place, anything else as a copy.
+  editCurrent() {
+    const e = this.entry, own = e && e.id.startsWith('edit-'), def = JSON.parse(JSON.stringify(this.track.def));
+    if (!own) def.name = ('Copy of ' + def.name).slice(0, 40);
+    this.editor.open(def, own ? e.id : null);
+  }
+  /* ---------- sharing ---------- */
+  _baseUrl() { return location.origin + location.pathname; }
+  async _share(title, text, url, okMsg) {
+    try {
+      if (navigator.share) await navigator.share({ title, text, url });
+      else { await navigator.clipboard.writeText(url); this._msg(okMsg, 1.6); }
+    } catch (e) { if (e && e.name !== 'AbortError') this._msg('Could not share: ' + e.message, 2.5); }
+  }
+  shareGame() { return this._share('Apex Stadium', 'Trackmania-style time trials in your browser: ghosts, loops, wall-rides, a track generator and an editor.', this._baseUrl(), 'Game link copied'); }
+  async shareTrack(def) {
+    try { const code = await encodeTrack(def); await this._share('Apex Stadium track', `Race my track "${def.name}" in Apex Stadium`, this._baseUrl() + '#t=' + code, 'Track link copied'); }
+    catch (e) { this._msg('Could not share: ' + e.message, 2.5); }
+  }
+  async importTrackLink(text) {
+    const def = await decodeTrack(text); TrackBuilder.validate(def);
+    const id = 'custom-' + hashStr(JSON.stringify(def.blocks));
+    if (!this.customTracks.some(t => t.id === id)) { this.customTracks.push({ id, def }); this._capCustom(); Store.set('apex.custom', this.customTracks); }
+    this.trackId = id; this.loadTrack(id, this.state !== 'intro');
+    this._msg('Track loaded: ' + def.name, 2);
+  }
+  startFromSplash() {
+    if (this.state !== 'intro') return;
+    this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); this.restart(true);
   }
   _medalsFor(entry) {
     if (entry.author && !this.track.closed) return medalTimes(entry.author);
@@ -443,6 +485,7 @@ export class GameController {
 
   /* ---------- race flow ---------- */
   restart(countdown) {
+    if (this._booted) { this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); } // any real (re)start leaves the splash
     if (this.state === 'replay') this.$('replayBar').classList.add('hidden');
     const sp = this.track.spawn(); this.physics.reset(sp.pos, sp.yaw);
     this.state = countdown ? 'countdown' : 'ready'; this.cd = 3; this.cdShown = 0;
@@ -471,7 +514,7 @@ export class GameController {
   step() {
     const inp = this.lastInp = this.input.sample(this.touchMode), P = this.physics;
     switch (this.state) {
-      case 'intro': case 'replay': return;
+      case 'intro': case 'replay': case 'editor': return;
       case 'countdown': {
         this.cd -= DT; const n = Math.ceil(this.cd);
         if (n > 0 && n !== this.cdShown) { this.cdShown = n; this._count(String(n), false, 1); this.audio.count(); }
@@ -694,7 +737,9 @@ export class GameController {
   _msg(text, dur = 0) { this.el.msg.textContent = text; this.msgT = dur; }
   _count(text, go = false, dur = 0) { this.el.count.textContent = text; this.el.count.classList.toggle('go', go); this.countT = dur; }
   _delta(text, cls, dur) { const d = this.el.delta; d.textContent = text; d.className = cls ? 'show ' + cls : ''; this.deltaT = dur; }
-  _resize() { this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.fx && this.fx.resize(); }
+  // Cap the drawing buffer at ~2.6 megapixels so big tablet screens keep their frame rate.
+  static pixelRatio() { return Math.max(1, Math.min(window.devicePixelRatio || 1, 1.75, Math.sqrt(2.6e6 / (innerWidth * innerHeight)))); }
+  _resize() { this.renderer.setPixelRatio(GameController.pixelRatio()); this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.fx && this.fx.resize(); }
   setShadows(on) {
     this.shadowsOn = on; Store.set('apex.shadows', on); this.renderer.shadowMap.enabled = on;
     this.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
@@ -712,6 +757,12 @@ export class GameController {
     this.render(dt, this.acc / DT);
   }
   render(dt, alpha) {
+    if (this.state === 'editor') {
+      this.editor.frame(dt); this.sky.material.uniforms.time.value += dt;
+      this.ghostCar.root.visible = false; this.rivalCar.root.visible = false; this.shadow.visible = false;
+      if (this.shadowsOn) { this.sun.target.position.set(this.editor.cam.tx, 0, this.editor.cam.tz); this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 200); }
+      this.renderer.render(this.scene, this.camera); return;
+    }
     const P = this.physics, T = this.tuning, active = this.state === 'running' || this.state === 'finished', replay = this.state === 'replay';
     if (!active) alpha = 0;
     let speed = P.vel.length();
@@ -778,6 +829,13 @@ export class GameController {
     this.sky.position.copy(cam.position); this.snapCam = false;
   }
   _camera(dt) {
+    if (this.state === 'intro') { // slow orbit around the car behind the splash screen
+      const cam = this.camera; this.attractA += dt * 0.22;
+      cam.position.set(_pos.x + Math.sin(this.attractA) * 9.5, _pos.y + 3.2, _pos.z + Math.cos(this.attractA) * 9.5);
+      cam.up.set(0, 1, 0); cam.lookAt(_pos.x, _pos.y + 0.9, _pos.z);
+      if (cam.fov !== 55 || cam.near !== 0.1) { cam.fov = 55; cam.near = 0.1; cam.updateProjectionMatrix(); }
+      this.sky.position.copy(cam.position); this.car.helmet.visible = true; return;
+    }
     const cockpit = this.camMode === 2 && this.state !== 'replay';
     this.car.helmet.visible = !cockpit;
     if (cockpit) { this._cockpit(dt); return; }

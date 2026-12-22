@@ -45,7 +45,8 @@ export class GeoBuf {
 
 export class TrackBuilder {
   constructor(scene, assets) { this.scene = scene; this.A = assets; this.group = null; this.blocks = []; this.hash = new Map(); this.gates = []; this.gateVis = new Map(); this.cpCount = 0; }
-  static validate(def) {
+  // opts.loose skips the start/finish rules (used while a track is being edited)
+  static validate(def, opts = {}) {
     if (!def || !Array.isArray(def.blocks) || !def.blocks.length) throw new Error('Track has no blocks.');
     if (def.blocks.length > 3000) throw new Error('Track is too large (max 3000 blocks).');
     def.blocks.forEach((b, i) => {
@@ -55,10 +56,38 @@ export class TrackBuilder {
       if (b.surface != null && !['road', 'dirt', 'water'].includes(b.surface)) throw new Error(`Block ${i}: surface must be "road", "dirt" or "water".`);
     });
     if (def.theme != null && !THEMES[def.theme]) throw new Error(`Unknown theme "${def.theme}" (use ${Object.keys(THEMES).join(', ')}).`);
+    if (opts.loose) return;
     if (def.blocks.filter(b => b.type === 'start').length !== 1) throw new Error('Track needs exactly one start block.');
     if (!def.blocks.some(b => b.type === 'finish') && !TrackBuilder.isClosed(def.blocks.map((b, i) => new Block(b, i)))) throw new Error('Track needs a finish block, or must be a closed circuit (last block leads back into the start).');
   }
   // opts.build === false loads collision data only (no meshes), used by the generator and autopilot.
+  /* Put blocks into driving order (start first, then each block whose entry meets the previous exit;
+     gaps for jumps are bridged by the nearest block ahead within 4 cells and 3 levels). Order matters for
+     checkpoint sequence, circuit detection and the autopilot. Unreached blocks keep their order at the end. */
+  static orderBlocks(defBlocks) {
+    const blocks = defBlocks.map((b, i) => new Block(b, i)), start = blocks.find(b => b.type === 'start');
+    if (!start) return defBlocks.slice();
+    const used = new Set([start]), out = [start];
+    let cur = start;
+    for (;;) {
+      const e = cur.endPoint(true), t0 = cur.isPath ? cur.pathPos(cur.len - 0.5, 0) : null;
+      const [ax, az] = cur.isPath ? cur.toWorld(t0[0], t0[2]) : cur.toWorld(...cur.pointAt(0.97, 0));
+      let hx = e[0] - ax, hz = e[2] - az; const hl = Math.hypot(hx, hz) || 1; hx /= hl; hz /= hl;
+      let best = null, bd = Infinity;
+      for (const b of blocks) {
+        if (used.has(b)) continue;
+        const s = b.endPoint(false), dx = s[0] - e[0], dz = s[2] - e[2], dy = s[1] - e[1];
+        const fwd = dx * hx + dz * hz, lat = Math.abs(dx * hz - dz * hx), head = b.s * hx + b.c * hz;
+        if (head < 0.9) continue;                                   // must point the same way we leave
+        if (Math.hypot(dx, dz) < 1 && Math.abs(dy) < 0.6) { best = b; break; } // seamless join
+        if (fwd > -0.5 && fwd <= 80.5 && lat < 1 && Math.abs(dy) <= 12.1) { const d = fwd + Math.abs(dy); if (d < bd) { bd = d; best = b; } }
+      }
+      if (!best) break;
+      used.add(best); out.push(best); cur = best;
+    }
+    for (const b of blocks) if (!used.has(b)) out.push(b);
+    return out.map(b => defBlocks[b.idx]);
+  }
   // Closed circuit: the last block's exit meets the start block's entry at the same height.
   static isClosed(blocks) {
     const start = blocks.find(b => b.type === 'start'), last = blocks[blocks.length - 1];
@@ -67,7 +96,7 @@ export class TrackBuilder {
     return Math.hypot(a[0] - b[0], a[2] - b[2]) < 1 && Math.abs(a[1] - b[1]) < 0.5;
   }
   load(def, opts = {}) {
-    TrackBuilder.validate(def); this.dispose();
+    TrackBuilder.validate(def, { loose: opts.loose }); this.dispose();
     this.def = { name: String(def.name || 'Custom Track').slice(0, 40), blocks: def.blocks.map(b => { const o = { type: b.type, gridPos: b.gridPos.map(Math.round), rotation: (((b.rotation || 0) % 360) + 360) % 360 }; if ((b.type === 'curve_left' || b.type === 'curve_right') && b.size > 1) o.size = Math.round(b.size); if (b.surface === 'dirt' || b.surface === 'water') o.surface = b.surface; return o; }) };
     if (def.theme && def.theme !== 'stadium') this.def.theme = def.theme;
     this.theme = themeOf(def); this.groundY = this.theme.groundY;
