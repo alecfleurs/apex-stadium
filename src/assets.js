@@ -38,6 +38,35 @@ export function createAssets(renderer) {
     g.lineWidth = 20; g.lineJoin = 'miter'; g.strokeStyle = '#ff4fd8'; g.shadowColor = '#ff0066'; g.shadowBlur = 22;
     for (const y of [20, 84, 148, 212]) { g.beginPath(); g.moveTo(w * 0.18, y + 46); g.lineTo(w * 0.5, y); g.lineTo(w * 0.82, y + 46); g.stroke(); }
   });
+  // Effect pads: tinted glass panel with a bold symbol (drawn pointing along travel)
+  const padTex = (bg, fg, glow, draw) => tex(256, 256, (g, w, h) => {
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.strokeStyle = fg; g.fillStyle = fg; g.lineWidth = 7; g.strokeRect(10, 10, w - 20, h - 20);
+    g.shadowColor = glow; g.shadowBlur = 16; g.lineCap = 'round'; g.lineJoin = 'round'; draw(g, w, h);
+  });
+  T.engineOff = padTex('rgba(200,20,30,0.42)', '#ff4d4d', '#ff0000', (g, w, h) => { // power symbol, crossed
+    g.lineWidth = 16; g.beginPath(); g.arc(w / 2, h / 2, 62, -Math.PI * 0.32, Math.PI * 1.32); g.stroke();
+    g.beginPath(); g.moveTo(w / 2, h / 2 - 82); g.lineTo(w / 2, h / 2 - 10); g.stroke();
+  });
+  T.slowmo = padTex('rgba(40,170,190,0.38)', '#7ff3ff', '#00d0ff', (g, w, h) => { // hourglass
+    g.lineWidth = 14; g.beginPath(); g.moveTo(w * 0.3, h * 0.22); g.lineTo(w * 0.7, h * 0.22); g.lineTo(w * 0.3, h * 0.78); g.lineTo(w * 0.7, h * 0.78); g.closePath(); g.stroke();
+    g.beginPath(); g.moveTo(w * 0.41, h * 0.7); g.lineTo(w * 0.59, h * 0.7); g.lineTo(w / 2, h * 0.56); g.fill();
+  });
+  T.resetPad = padTex('rgba(20,170,80,0.4)', '#7dff9e', '#00ff66', (g, w, h) => { // circular arrows
+    g.lineWidth = 15;
+    for (const a0 of [0, Math.PI]) {
+      g.beginPath(); g.arc(w / 2, h / 2, 64, a0 + 0.3, a0 + Math.PI - 0.3); g.stroke();
+      const ax = w / 2 + Math.cos(a0 + Math.PI - 0.3) * 64, ay = h / 2 + Math.sin(a0 + Math.PI - 0.3) * 64, d = a0 ? 1 : -1;
+      g.beginPath(); g.moveTo(ax - 26, ay + d * 4); g.lineTo(ax, ay); g.lineTo(ax + 4 * d, ay - 26 * d); g.stroke();
+    }
+  });
+  T.ice = tex(512, 512, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#cfeaf7'); gr.addColorStop(0.5, '#b4dbef'); gr.addColorStop(1, '#d9f1fb');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.5;
+    for (let i = 0; i < 70; i++) { let x = rnd() * w, y = rnd() * h; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 4; k++) { x += (rnd() - 0.5) * 60; y += (rnd() - 0.5) * 60; g.lineTo(x, y); } g.stroke(); }
+    for (let i = 0; i < 3000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,255,.25)' : 'rgba(90,150,190,.12)'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+  });
   T.dirt = tex(512, 512, (g, w, h) => {
     g.fillStyle = '#8a6440'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 9000; i++) { const v = rnd(); g.fillStyle = v < .4 ? `rgba(255,220,170,${0.04 + rnd() * 0.08})` : v < .8 ? `rgba(60,35,15,${0.05 + rnd() * 0.12})` : `rgba(120,120,110,${0.15 + rnd() * 0.2})`; const s = 1 + rnd() * 3; g.fillRect(rnd() * w, rnd() * h, s, s); }
@@ -122,6 +151,10 @@ export function createAssets(renderer) {
     boost: new THREE.MeshBasicMaterial({ map: T.boost, transparent: true, depthWrite: false, ...po }),
     turbo: new THREE.MeshBasicMaterial({ map: T.turbo, transparent: true, depthWrite: false, ...po }),
     dirt: std({ map: T.dirt, roughness: 1, side: THREE.DoubleSide }),
+    ice: std({ map: T.ice, roughness: 0.12, metalness: 0.05, envMapIntensity: 1.1, side: THREE.DoubleSide }),
+    engineOff: new THREE.MeshBasicMaterial({ map: T.engineOff, transparent: true, depthWrite: false, ...po }),
+    slowmo: new THREE.MeshBasicMaterial({ map: T.slowmo, transparent: true, depthWrite: false, ...po }),
+    resetPad: new THREE.MeshBasicMaterial({ map: T.resetPad, transparent: true, depthWrite: false, ...po }),
     water: std({ color: 0x2c6c96, normalMap: T.waterN, normalScale: new THREE.Vector2(0.25, 0.25), roughness: 0.08, metalness: 0.1, envMapIntensity: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }),
     wet: std({ color: 0x2a2d31, roughness: 0.25, metalness: 0.05, envMapIntensity: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
     checker: new THREE.MeshBasicMaterial({ map: T.checker, ...po }),

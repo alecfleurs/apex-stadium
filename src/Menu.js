@@ -1,5 +1,5 @@
 import { Store, fmtTime, hashStr } from './constants.js';
-import { BUILTIN_TRACKS } from './tracks.js';
+import { BUILTIN_TRACKS, CAMPAIGN, TIERS, UNLOCK_NEED } from './tracks.js';
 import { THEMES } from './themes.js';
 import { compileTokens, generateTrack, GEN_DIFFICULTIES } from './TrackGenerator.js';
 import { medalFor, medalTimes, AUTOPILOT_VERSION } from './Autopilot.js';
@@ -58,7 +58,7 @@ export class Tutorial {
 
 /* ===================== Menus ===================== */
 const KIND_TABS = [['builtin', 'Built-in'], ['daily', 'Daily'], ['mine', 'My tracks'], ['gen', 'Generated'], ['imp', 'Imported']];
-const kindOf = t => t.id.startsWith('daily-') ? 'daily' : t.id.startsWith('edit-') ? 'mine' : t.id.startsWith('gen-') ? 'gen' : BUILTIN_TRACKS.some(b => b.id === t.id) ? 'builtin' : 'imp';
+const kindOf = t => t.id.startsWith('camp-') ? 'camp' : t.id.startsWith('daily-') ? 'daily' : t.id.startsWith('edit-') ? 'mine' : t.id.startsWith('gen-') ? 'gen' : BUILTIN_TRACKS.some(b => b.id === t.id) ? 'builtin' : 'imp';
 
 export class Menus {
   constructor(game) {
@@ -82,6 +82,8 @@ export class Menus {
     $('trTabs').innerHTML = KIND_TABS.map(([k, l]) => `<button data-t="${k}">${l}</button>`).join('');
     $('trTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { this.tab = b.dataset.t; this.renderTracks(); } });
     $('trCards').addEventListener('click', e => this._cardClick(e));
+    $('cpgTiers').addEventListener('click', e => { const t = e.target.closest('.cpg-t'); if (!t || t.classList.contains('locked')) return; e.stopPropagation(); game.audio.init(); this.play(t.dataset.id); });
+    on('ftNext', () => { const n = this.nextCampaign(game.entry); if (n) { game.el.finish.classList.add('hidden'); this.play(n.id); } });
   }
   /* ----- navigation ----- */
   visible() { return !this.$('menu').classList.contains('hidden'); }
@@ -90,6 +92,7 @@ export class Menus {
     $('menu').querySelectorAll('.pane').forEach(p => p.classList.toggle('hidden', p.dataset.p !== pane));
     if (pane === 'tracks') this.renderTracks();
     if (pane === 'records') this.renderRecords();
+    if (pane === 'campaign') this.renderCampaign();
     if (pane === 'home') this.renderHome();
     this.pane = pane;
   }
@@ -119,6 +122,8 @@ export class Menus {
     $('mnDailyInfo').innerHTML = `${d.label} · ${GEN_DIFFICULTIES[d.diff].label} ${THEMES[d.theme].label} ${d.type === 'circuit' ? 'circuit' : 'sprint'}` +
       (best ? ` · <b>${fmtTime(best.time)}</b>` : '') + (this.streak() > 1 ? ` · 🔥 ${this.streak()} days` : '');
     $('mnFirst').classList.toggle('hidden', !!Store.get('apex.tutorialDone', false));
+    const cs = this.campaignState(), open = cs.tiers.filter(t => t.open).length;
+    $('mnCampInfo').textContent = `${cs.medals}/${CAMPAIGN.length} medals · ${TIERS[open - 1].name} open`;
   }
   streak() {
     const hist = Store.get('apex.daily', {}); let n = 0; const d = new Date();
@@ -136,7 +141,7 @@ export class Menus {
   closePause() { this.$('pause').classList.add('hidden'); document.body.classList.remove('paused'); }
   pauseOpen() { return !this.$('pause').classList.contains('hidden'); }
   /* ----- tracks browser ----- */
-  entries() { return [...BUILTIN_TRACKS, ...this.g.customTracks]; }
+  entries() { return [...BUILTIN_TRACKS, ...CAMPAIGN, ...this.g.customTracks]; }
   _pbFor(t) {
     const def = t.def, closed = isClosedDef(def);
     const laps = closed ? Store.get('apex.laps.' + t.id, def.laps || 3) : 1;
@@ -185,6 +190,42 @@ export class Menus {
       return;
     }
     this.play(id);
+  }
+  /* ----- campaign ----- */
+  campaignState() {
+    const tiers = TIERS.map(() => ({ open: false, medals: 0, golds: 0 })); let medals = 0;
+    const info = CAMPAIGN.map(t => { const i = this._pbFor(t); const s = tiers[t.campaign.tier]; if (i.medal) { s.medals++; medals++; if (i.medal === 'gold' || i.medal === 'author') s.golds++; } return i; });
+    tiers.forEach((s, k) => { s.open = k === 0 || (tiers[k - 1].open && tiers[k - 1].medals >= UNLOCK_NEED); });
+    return { tiers, info, medals };
+  }
+  nextCampaign(entry) {
+    if (!entry || !entry.campaign) return null;
+    const n = CAMPAIGN[entry.campaign.n]; if (!n) return null;
+    return this.campaignState().tiers[n.campaign.tier].open ? n : null;
+  }
+  // finish screen: offer the next campaign track, and say when a tier opened
+  finishCampaign(entry, medal) {
+    const btn = this.$('ftNext'); btn.classList.add('hidden');
+    if (!entry || !entry.campaign) return;
+    const next = this.nextCampaign(entry);
+    btn.classList.toggle('hidden', !next);
+    const cs = this.campaignState(), key = 'apex.tiersOpen', was = Store.get(key, 1), now = cs.tiers.filter(t => t.open).length;
+    if (now > was) { Store.set(key, now); this.g._msg(`${TIERS[now - 1].name.toUpperCase()} TIER UNLOCKED`, 2.6); }
+  }
+  renderCampaign() {
+    const $ = this.$, cs = this.campaignState();
+    $('cpgSum').textContent = `${cs.medals}/${CAMPAIGN.length} medals · ${cs.tiers.reduce((a, t) => a + t.golds, 0)} gold or better`;
+    $('cpgTiers').innerHTML = TIERS.map((T, k) => {
+      const s = cs.tiers[k], need = k ? Math.max(0, UNLOCK_NEED - cs.tiers[k - 1].medals) : 0;
+      const tiles = CAMPAIGN.filter(t => t.campaign.tier === k).map(t => {
+        const i = cs.info[t.campaign.n - 1];
+        return `<button class="cpg-t${s.open ? '' : ' locked'}${t.id === this.g.trackId ? ' cur' : ''}" data-id="${t.id}" style="--tc:${T.col}"><i class="k"></i>
+          <span class="n">${String(t.campaign.n).padStart(2, '0')}</span><span class="nm">${t.def.name}</span>
+          <span class="pb">${i.pb ? fmtTime(i.pb) : i.closed ? i.laps + ' laps' : 'sprint'}</span>${i.medal ? `<i class="dot m-${i.medal}"></i>` : ''}</button>`;
+      }).join('');
+      const sub = s.open ? `${s.medals}/5 medals` : `🔒 ${need} more ${TIERS[k - 1].name}`;
+      return `<div class="cpg-tier"><div class="cpg-lab" style="--tc:${T.col}"><b>${T.name}</b><small>${sub}</small></div>${tiles}</div>`;
+    }).join('');
   }
   /* ----- records and medals ----- */
   renderRecords() {

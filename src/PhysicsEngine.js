@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAR_HALF, HALF_W, UP, PAD_TYPES, clamp } from './constants.js';
+import { CAR_HALF, HALF_W, UP, PAD_TYPES, SLOWMO, clamp } from './constants.js';
 
 /* ===================== PhysicsEngine ===================== */
 const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _rh = new THREE.Vector3(), _g = new THREE.Vector3(), _l = new THREE.Vector3();
@@ -13,16 +13,20 @@ export class PhysicsEngine {
     this.yaw = 0; this.wheelSpin = 0; this.events = { boost: false, wall: 0, land: 0 };
     this._clearDyn();
   }
-  _clearDyn() { this.onWater = false; this.path = null; this.boostMul = 1; this.onDirt = false; this.steerS = 0; this.drifting = false; this.driftT = 0; this.boostT = 0; this.onBoost = false; this.airPitch = 0; this.vf = 0; this.vl = 0; this.slip = 0; this.braking = false; this.grounded = true; this.groundBlock = null; }
+  _clearDyn() { this.onWater = false; this.path = null; this.boostMul = 1; this.onDirt = false; this.steerS = 0; this.drifting = false; this.driftT = 0; this.boostT = 0; this.onBoost = false; this.airPitch = 0; this.vf = 0; this.vl = 0; this.slip = 0; this.braking = false; this.grounded = true; this.groundBlock = null; this.engineOff = false; this.slowT = 0; this.onIce = false; this.onEffect = null; }
   reset(pos, yaw) {
     this._clearDyn(); this.pos.copy(pos); this.vel.set(0, 0, 0); this.yaw = yaw;
     const g = this.track.query(pos.x, pos.z, pos.y + 0.5, 1.5);
     if (g) { this.pos.y = g.h; this.groundBlock = g.block; this.groundN.copy(g.n); } else this.groundN.copy(UP);
     this._orient(0, true); this.prevPos.copy(this.pos); this.prevQuat.copy(this.quat);
   }
+  // Effects end at the next checkpoint (engine off) or on a reset pad; the controller and autopilot call this on checkpoints.
+  clearEffects(all) { this.engineOff = false; if (all) { this.slowT = 0; this.boostT = 0; this.boostMul = 1; } }
   step(inp, dt) {
     this.prevPos.copy(this.pos); this.prevQuat.copy(this.quat);
-    const ev = this.events; ev.boost = false; ev.wall = 0; ev.land = 0; ev.fall = false;
+    const ev = this.events; ev.boost = false; ev.wall = 0; ev.land = 0; ev.fall = false; ev.effect = null;
+    if (this.slowT > 0) { this.slowT = Math.max(0, this.slowT - dt); dt *= SLOWMO.scale; } // the world slows, the clock doesn't
+    if (this.engineOff) inp = { ...inp, throttle: false };
     const rate = this.grounded ? 6.5 : 9;
     this.steerS += clamp(clamp(inp.steer, -1, 1) - this.steerS, -rate * dt, rate * dt);
     const th = inp.throttle ? 1 : 0, br = inp.brake ? 1 : 0;
@@ -39,13 +43,20 @@ export class PhysicsEngine {
     if (pad) { if (this.onBoost !== this.groundBlock.type) ev.boost = this.groundBlock.type; this.boostT = pad.time; this.boostMul = pad.mul; }
     else { this.boostT = Math.max(0, this.boostT - dt); if (this.boostT === 0) this.boostMul = 1; }
     this.onBoost = pad ? this.groundBlock.type : false;
+    const eff = this.grounded && !this.path && this.groundBlock && /^(engine_off|slowmo|reset)$/.test(this.groundBlock.type) ? this.groundBlock.type : null;
+    if (eff && eff !== this.onEffect) {
+      if (eff === 'engine_off') { if (!this.engineOff) ev.effect = eff; this.engineOff = true; }
+      else if (eff === 'slowmo') { if (this.slowT <= 0) ev.effect = eff; this.slowT = SLOWMO.time; }
+      else { if (this.engineOff || this.slowT > 0 || this.boostT > 0) ev.effect = eff; this.clearEffects(true); }
+    }
+    this.onEffect = eff;
     if (this.path) this._orientPath(dt); else this._orient(dt, false);
     this.wheelSpin = (this.wheelSpin + this.vf / 0.37 * dt) % (Math.PI * 2);
   }
   _driveGround(th, br, dt) {
-    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt', water = !grass && this.groundBlock.surface === 'water' && this.groundBlock.inPuddle(...this.groundBlock.toLocal(this.pos.x, this.pos.z));
+    const T = this.tuning, n = this.groundN, grass = !this.groundBlock, dirt = !grass && this.groundBlock.surface === 'dirt', ice = !grass && this.groundBlock.surface === 'ice', water = !grass && this.groundBlock.surface === 'water' && this.groundBlock.inPuddle(...this.groundBlock.toLocal(this.pos.x, this.pos.z));
     this.onWater = water;
-    this.onDirt = dirt;
+    this.onDirt = dirt; this.onIce = ice;
     _f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); _f.addScaledVector(n, -_f.dot(n)).normalize();
     _r.crossVectors(_f, n).normalize();
     let vf = this.vel.dot(_f), vl = this.vel.dot(_r);
@@ -53,13 +64,13 @@ export class PhysicsEngine {
     let ax = 0; this.braking = false;
     if (th && !(br && vf <= 0.5)) {
       if (vf < -0.5) ax += T.brake;
-      else if (vf < maxS) { const r = vf / maxS; ax += T.accel * (1 - r * r) * (grass ? 0.5 : dirt ? 0.85 : water ? 0.6 : 1); }
+      else if (vf < maxS) { const r = vf / maxS; ax += T.accel * (1 - r * r) * (grass ? 0.5 : dirt ? 0.85 : water ? 0.6 : ice ? 0.7 : 1); }
     }
     if (br) {
-      if (vf > 0.5) { ax -= T.brake * (this.drifting ? 0.3 : 1); this.braking = true; }
+      if (vf > 0.5) { ax -= T.brake * (this.drifting ? 0.3 : 1) * (ice ? 0.35 : 1); this.braking = true; }
       else if (!th) { if (vf > -T.reverseSpeed) ax -= T.accel * 0.55; this.braking = true; }
     }
-    if (!th && !br) ax -= Math.sign(vf) * Math.min(sp / dt, 3 + sp * 0.04);
+    if (!th && !br) ax -= Math.sign(vf) * Math.min(sp / dt, ice ? 0.8 + sp * 0.01 : 3 + sp * 0.04);
     if (grass) ax -= vf * 0.9;
     if (water) ax -= vf * 0.35; // puddles drag the car down
     if (this.boostT > 0 && !grass && vf < maxS * (1.25 + 0.2 * this.boostMul)) ax += T.boostForce * this.boostMul;
@@ -79,7 +90,7 @@ export class PhysicsEngine {
     }
     this.yaw += dyaw;
     // drift state
-    if (!this.drifting && br && Math.abs(this.steerS) > 0.35 && vf > (dirt ? 10 : 16) && !grass) { this.drifting = true; this.driftT = 0; }
+    if (!this.drifting && br && Math.abs(this.steerS) > 0.35 && vf > (dirt || ice ? 10 : 16) && !grass) { this.drifting = true; this.driftT = 0; }
     if (this.drifting) {
       const ending = Math.abs(this.steerS) < 0.15 || vf < 10 || (Math.abs(vl) < 1.2 && !br);
       this.driftT = ending ? this.driftT + dt : 0;
@@ -87,7 +98,7 @@ export class PhysicsEngine {
     }
     // lateral grip
     const df = 1 + T.downforce * 0.5 * Math.min(1.5, sp / T.maxSpeed);
-    const grip = (this.drifting ? T.driftGrip : T.grip) * df * (grass ? 0.45 : dirt ? 0.42 : water ? 0.6 : 1);
+    const grip = (this.drifting ? T.driftGrip : T.grip) * df * (grass ? 0.45 : dirt ? 0.42 : water ? 0.6 : ice ? 0.14 : 1);
     const vlN = vl * Math.exp(-grip * dt);
     if (sp > 2) vf += Math.sign(vf) * (Math.abs(vl) - Math.abs(vlN)) * (this.drifting ? 0.35 : 0.6);
     vl = vlN;

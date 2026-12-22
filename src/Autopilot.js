@@ -4,7 +4,7 @@ import { PhysicsEngine } from './PhysicsEngine.js';
 
 /* A deliberately cautious robot driver. It follows the centreline of the block sequence and slows for curves.
    Used to prove generated tracks are drivable and to set the Author medal time (beatable by a human). */
-export const AUTOPILOT_VERSION = 4;
+export const AUTOPILOT_VERSION = 5;
 const CURVE_SPEED = [0, 23, 36, 46, 55];
 
 export function runAutopilot(def, opts = {}) {
@@ -23,10 +23,10 @@ export function runAutopilot(def, opts = {}) {
   function cross() {
     detectGateCrossings(track, P.prevPos, P.pos, (gb, f) => {
       const t = (tick + f) * DT;
-      if (gb.type === 'checkpoint' && gb.cpIndex === next) { next++; splits.push(t); }
+      if (gb.type === 'checkpoint' && gb.cpIndex === next) { next++; splits.push(t); P.clearEffects(false); }
       else if (gb.type === 'finish' && next === track.cpCount) finished = t;
       else if (gb.type === 'start' && track.closed && next === track.cpCount && t > 3) {
-        splits.push(t);
+        splits.push(t); P.clearEffects(false);
         if (lap >= laps) finished = t; else { lap++; next = 0; }
       }
     });
@@ -49,7 +49,7 @@ export function runAutopilot(def, opts = {}) {
     let err = Math.atan2(wx - P.pos.x, wz - P.pos.z) - P.yaw;
     while (err > Math.PI) err -= 2 * Math.PI; while (err < -Math.PI) err += 2 * Math.PI;
     let vt = 999;
-    for (let k = 0, i = b.idx; k < 3; k++, i = nextBlock(i).idx) { const nb = blocks[i]; if (nb && nb.isCurve) vt = Math.min(vt, CURVE_SPEED[nb.size] * (nb.surface === 'dirt' ? 0.8 : 1)); }
+    for (let k = 0, i = b.idx; k < 3; k++, i = nextBlock(i).idx) { const nb = blocks[i]; if (nb && nb.isCurve) vt = Math.min(vt, CURVE_SPEED[nb.size] * (nb.surface === 'dirt' ? 0.8 : nb.surface === 'ice' ? 0.62 : 1)); }
     const inp = { throttle: P.vf < vt, brake: P.vf > vt + 3, steer: Math.max(-1, Math.min(1, -err * 2.5)) };
     P.step(inp, DT);
     cross();

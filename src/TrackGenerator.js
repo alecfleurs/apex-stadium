@@ -9,8 +9,8 @@ import { runAutopilot } from './Autopilot.js';
 
 export const GEN_DIFFICULTIES = {
   easy:   { label: 'Easy',   sizes: [[2, 4], [3, 5]],          w: { run: 5, curve: 5, boost: 2, jump: 1.2, bigdrop: 0,   climb: 1,   descend: 1,   hairpin: 0,   chicane: 0,   loop: 0.5, wallride: 0.6, turbo: 0.6, dirt: 0.7 } },
-  medium: { label: 'Medium', sizes: [[1, 3], [2, 4], [3, 3]],  w: { run: 4, curve: 6, boost: 2, jump: 1.6, bigdrop: 0.8, climb: 1.4, descend: 1.2, hairpin: 0.8, chicane: 0.5, loop: 0.9, wallride: 0.9, turbo: 1,   dirt: 1.2 } },
-  hard:   { label: 'Hard',   sizes: [[1, 6], [2, 3], [3, 1]],  w: { run: 3, curve: 7, boost: 2, jump: 2,   bigdrop: 1.4, climb: 1.6, descend: 1.4, hairpin: 1.4, chicane: 1.2, loop: 1.2, wallride: 1.2, turbo: 1.3, dirt: 1.5 } }
+  medium: { label: 'Medium', sizes: [[1, 3], [2, 4], [3, 3]],  w: { run: 4, curve: 6, boost: 2, jump: 1.6, bigdrop: 0.8, climb: 1.4, descend: 1.2, hairpin: 0.8, chicane: 0.5, loop: 0.9, wallride: 0.9, turbo: 1,   dirt: 1.2, ice: 0.7, engineoff: 0.45, slowmo: 0.4 } },
+  hard:   { label: 'Hard',   sizes: [[1, 6], [2, 3], [3, 1]],  w: { run: 3, curve: 7, boost: 2, jump: 2,   bigdrop: 1.4, climb: 1.6, descend: 1.4, hairpin: 1.4, chicane: 1.2, loop: 1.2, wallride: 1.2, turbo: 1.3, dirt: 1.5, ice: 1.1, engineoff: 0.8, slowmo: 0.6 } }
 };
 export const GEN_LENGTHS = { short: { label: 'Short', blocks: 26, cps: 2 }, medium: { label: 'Medium', blocks: 40, cps: 3 }, long: { label: 'Long', blocks: 58, cps: 4 } };
 const MAX_LEVEL = 3;
@@ -25,9 +25,10 @@ export function applyToken(st, tok, out) {
   let surface = null;
   if (tok.length > 1 && tok.endsWith('d')) { surface = 'dirt'; tok = tok.slice(0, -1); } // e.g. "Sd", "R2d" = dirt surface
   else if (tok.length > 1 && tok.endsWith('w')) { surface = 'water'; tok = tok.slice(0, -1); } // "Sw" = water puddle
+  else if (tok.length > 1 && tok.endsWith('i')) { surface = 'ice'; tok = tok.slice(0, -1); } // "Si", "R2i" = ice
   const put = (type, extra) => out.blocks.push(Object.assign({ type, gridPos: [st.x, st.y, st.z], rotation: st.d * 90 }, extra || {}, surface ? { surface } : {}));
   const reserve = (x, z, lo, hi) => out.cells.push({ x, z, lo, hi });
-  const simple = { ST: 'start', S: 'straight', B: 'boost', T: 'turbo', C: 'checkpoint', F: 'finish', L: 'straight' };
+  const simple = { ST: 'start', S: 'straight', B: 'boost', T: 'turbo', C: 'checkpoint', F: 'finish', L: 'straight', E: 'engine_off', M: 'slowmo', X: 'reset' };
   if (simple[tok]) {
     put(simple[tok]);
     // 'L' = landing straight: keeps the air above it clear for the jump arriving over it
@@ -59,7 +60,8 @@ export function applyToken(st, tok, out) {
 
 /* Compile a path-notation string into a track definition (used for built-in tracks and tests).
    ST start · S straight · B boost · T turbo · C checkpoint · F finish · U/D ramp up/down · v drop a level
-   Rn/Ln curve size n · OR/OL loop · WR/WL wall-ride · G gap cell · suffix d = dirt, w = water (Sd, R2d, Sw). */
+   Rn/Ln curve size n · OR/OL loop · WR/WL wall-ride · G gap cell · E engine off · M slow-motion · X reset
+   suffix d = dirt, w = water, i = ice (Sd, R2d, Sw, Si). */
 export function compileTokens(name, prog, extra = {}) {
   const st = { x: 0, y: 0, z: 0, d: 0 }, out = { blocks: [], cells: [] };
   for (const t of prog.trim().split(/\s+/)) applyToken(st, t, out);
@@ -101,6 +103,10 @@ function candidates(rng, st, diff, prev, sinceCurve, gaps, bal = 0) {
   opts.push(['turbo', W.turbo, () => ['S', 'T', 'S', 'S', 'S']]);
   opts.push(['puddle', W.dirt * 0.6, () => ['Sw', 'Sw', 'S']]);
   opts.push(['dirt', W.dirt, () => { const n = curveSize(); return ['Sd', 'Sd', side() + n + 'd', 'Sd']; }]);
+  // 1.8 pieces (easy has none, so easy seeds lay out as before)
+  if (W.ice) opts.push(['ice', W.ice, () => { const n = Math.max(2, curveSize()); return ['Si', 'Si', side() + n + 'i', 'Si', 'S']; }]);
+  if (W.engineoff) opts.push(['engineoff', W.engineoff, () => (st.y >= 1 && rng() < 0.5 ? ['T', 'E', 'S', 'D', 'S', 'S', 'X'] : ['S', 'T', 'E', 'S', side() + '3', 'S', 'X', 'S'])]);
+  if (W.slowmo) opts.push(['slowmo', W.slowmo, () => ['S', 'M', 'S', side() + curveSize(), 'S', 'S']]);
   if (W.chicane) opts.push(['chicane', W.chicane * turnBias, () => { const s = side(); return [s + '1', (s === 'R' ? 'L' : 'R') + '1', 'S']; }]);
   const order = [];
   while (opts.length) { const tot = opts.reduce((a, o) => a + o[1], 0); let r = rng() * tot, i = 0; for (; i < opts.length - 1; i++) if ((r -= opts[i][1]) <= 0) break; order.push(opts.splice(i, 1)[0]); }

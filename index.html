@@ -30,6 +30,8 @@
 <div id="tc" class="hud">
   <div id="timer">00:00.000</div>
   <div id="delta"></div>
+  <div id="gap" class="hidden"><i></i><b></b></div>
+  <div id="effects"></div>
   <div id="sub"><div id="cpInfo">CP 0/0</div><div id="pbInfo">PB --:--.---</div></div>
 </div>
 
@@ -44,7 +46,7 @@
   <div id="ftMedal"></div>
   <div id="ftLaps"></div>
   <div id="ftPb"></div>
-  <div class="ftbtns"><button class="pill" id="ftMenu">Main menu</button><button class="pill" id="ftShare">Share ghost</button><button class="pill" id="ftReplay">Watch replay</button><button class="pill acc" id="ftRetry">Retry (R)</button></div>
+  <div class="ftbtns"><button class="pill" id="ftMenu">Main menu</button><button class="pill" id="ftShare">Share ghost</button><button class="pill" id="ftReplay">Watch replay</button><button class="pill acc" id="ftRetry">Retry (R)</button><button class="pill acc hidden" id="ftNext">Next track ›</button></div>
 </div>
 
 <div id="drawer">
@@ -69,6 +71,7 @@
       <button class="dbtn" id="btnShadows"><i></i><span>Shadows</span></button>
       <button class="dbtn" id="btnFx"><i></i><span>Effects</span></button>
       <button class="dbtn" id="btnFps"><i>⏱</i><span>Show FPS</span></button>
+      <button class="dbtn" id="btnGap"><i>±</i><span>Live gap to PB</span></button>
     </div>
     <p class="note">Auto follows your clock: day, sunset around 6 and 18 h, night after dark.</p>
   </section>
@@ -92,6 +95,7 @@
     <div id="mnFirst" class="mn-first hidden"><span>First time here?</span><button class="pill acc" id="mnFirstGo">60-second tutorial</button><button class="pill" id="mnFirstSkip">Skip</button></div>
     <div class="mn-grid">
       <button class="mn-big play" id="mnPlay"><b>▶ Play</b><small id="mnPlayTrack"></small></button>
+      <button class="mn-big camp" data-go="campaign"><b>Campaign</b><small id="mnCampInfo"></small></button>
       <button class="mn-big daily" id="mnDaily"><b>Daily challenge</b><small id="mnDailyInfo"></small></button>
       <button class="mn-btn" data-go="tracks">Tracks</button>
       <button class="mn-btn" id="mnGen">Generate</button>
@@ -107,6 +111,10 @@
     <div class="mn-head"><button class="pill" data-go="home">‹ Back</button><b>Tracks</b><button class="pill" id="btnCode"><i hidden></i>Track code</button><button class="pill acc" id="btnGen">＋ Generate</button></div>
     <div class="stabs" id="trTabs"></div>
     <div class="cards" id="trCards"></div>
+  </div>
+  <div class="pane hidden" data-p="campaign">
+    <div class="mn-head"><button class="pill" data-go="home">‹ Back</button><b>Campaign</b><span id="cpgSum" class="mn-sum"></span></div>
+    <div id="cpgTiers"></div>
   </div>
   <div class="pane hidden" data-p="records">
     <div class="mn-head"><button class="pill" data-go="home">‹ Back</button><b>Records &amp; medals</b></div>

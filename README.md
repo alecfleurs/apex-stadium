@@ -22,6 +22,9 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - **Sharing**: share the game link, share any track as a short link (`#t=APXT1…`), share PB ghosts (`#g=APXG1…`)
 - Animated splash screen, then a **main menu**: Play, Daily challenge, Tracks (card browser by category with PB and medal), Generate, Track editor, Records & medals, Tutorial, Settings, Share game, Exit
 - **Pause menu** on the settings button (and the Android back gesture): Resume, Restart, Respawn, Edit / Share track, Settings, Main menu. Auto-pause when the app is switched away or the phone is turned upright
+- **Campaign**: 25 tracks in five tiers (White, Green, Blue, Red, Black). A tier opens once you hold medals on 4 of the 5 tracks before it; campaign circuits race a fixed lap count. The finish screen offers the next track
+- **Special blocks**: ice (very little grip, long slides), engine off (no throttle until the next checkpoint or a reset pad), slow-motion (the car runs at half speed for 5 s while the clock keeps going), reset (cancels engine off, slow-motion and boosts)
+- **Live gap to your PB**: a bar under the timer shows how far ahead or behind your best run you are, updated as you drive, alongside the split at every checkpoint
 - **Daily challenge**: one seeded track per day (difficulty, theme and sprint/circuit rotate), personal history and streak
 - **Tutorial**: 7 interactive steps on a practice track
 - Settings in tabs: Controls (camera, touch, auto-accelerate, **tilt steering** with sensitivity and invert, **vibration**), Graphics (Performance / Balanced / Quality presets, **time of day** Auto / Day / Sunset / Night, shadows, effects, FPS), Audio (master, **music**, effects), Car tuning
@@ -45,7 +48,7 @@ W/↑ gas · S/↓ brake (+steer to drift) · A/D steer · R restart · Enter re
   { "type": "curve_right", "gridPos": [0, 0, 1], "rotation": 0, "size": 2 }
 ]}
 ```
-Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, checkpoint, start, finish, loop_left, loop_right, wallride_left, wallride_right`. One cell is 20 m, one level is 4 m. Curves take an optional `size` (1-4 cells, size ≥ 2 is banked). Any flat block can take `"surface": "dirt"` or `"water"`. Top-level `"theme"`: `stadium` (default), `rooftop`, `harbor`. Loops are 2 cells long and exit one cell to the side; wall-rides turn like a size-2 curve. A track whose last block leads back into the start is a circuit: the start line becomes the lap line, `finish` is optional and the top-level `laps` sets the default lap count. Built-in tracks live in `src/tracks/`.
+Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, checkpoint, start, finish, loop_left, loop_right, wallride_left, wallride_right, engine_off, slowmo, reset`. One cell is 20 m, one level is 4 m. Curves take an optional `size` (1-4 cells, size ≥ 2 is banked). Any flat block can take `"surface": "dirt"`, `"water"` or `"ice"`. Top-level `"theme"`: `stadium` (default), `rooftop`, `harbor`. Loops are 2 cells long and exit one cell to the side; wall-rides turn like a size-2 curve. A track whose last block leads back into the start is a circuit: the start line becomes the lap line, `finish` is optional and the top-level `laps` sets the default lap count. Built-in tracks live in `src/tracks/`.
 
 ## Code layout
 | File | Role |
@@ -59,6 +62,8 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/GhostShare.js` | compact ghost share codes |
 | `src/Effects.js` | particles, skid marks, speed streaks, camera shake |
 | `src/Editor.js` | touch track editor |
+| `src/LiveGap.js` | live time gap to the PB ghost |
+| `src/tracks/campaign.json` | the 25 frozen campaign tracks |
 | `src/Menu.js` | main menu, track browser, records, pause menu, tutorial, daily challenge |
 | `src/Music.js` | procedural soundtrack |
 | `src/TimeOfDay.js` | day / sunset / night presets |

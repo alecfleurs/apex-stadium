@@ -13,7 +13,7 @@ const LOOP_LC = Math.hypot(2 * Math.PI * LOOP_R, CELL); // helix length
 export class Block {
   constructor(def, idx) {
     this.idx = idx; this.type = def.type;
-    this.surface = def.surface === 'dirt' || def.surface === 'water' ? def.surface : 'road';
+    this.surface = ['dirt', 'water', 'ice'].includes(def.surface) ? def.surface : 'road';
     this.gx = Math.round(def.gridPos[0]); this.gy = Math.round(def.gridPos[1]); this.gz = Math.round(def.gridPos[2]);
     this.rot = ((Math.round(def.rotation || 0) % 360) + 360) % 360;
     this.ang = this.rot * Math.PI / 180; this.c = Math.round(Math.cos(this.ang)); this.s = Math.round(Math.sin(this.ang));

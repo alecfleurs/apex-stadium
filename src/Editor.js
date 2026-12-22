@@ -20,6 +20,9 @@ const PALETTE = [
   { tok: 'G', label: 'Gap', icon: ico('<path d="M4 20h7M21 20h7"/><path d="M13 14c2-4 4-4 6 0" stroke-dasharray="2 3"/>') },
   { tok: 'B', label: 'Boost', icon: ico('<path d="M9 18l7-6 7 6M9 25l7-6 7 6"/>') },
   { tok: 'T', label: 'Turbo', icon: ico('<path d="M9 13l7-6 7 6M9 20l7-6 7 6M9 27l7-6 7 6"/>') },
+  { tok: 'E', label: 'Engine off', icon: ico('<path d="M11 9.5a9 9 0 1 0 10 0"/><path d="M16 5v10"/>') },
+  { tok: 'M', label: 'Slow-mo', icon: ico('<path d="M9 5h14L9 27h14z"/>') },
+  { tok: 'X', label: 'Reset', icon: ico('<path d="M25 12a10 10 0 0 0-17-3l-2 2M7 20a10 10 0 0 0 17 3l2-2"/><path d="M6 5v6h6M26 27v-6h-6"/>') },
   { tok: 'C', label: 'Checkpoint', icon: ico('<path d="M7 28V8h18v20M7 13h18"/>') },
   { tok: 'F', label: 'Finish', icon: ico('<rect x="5" y="8" width="22" height="16"/><path d="M5 16h22M12 8v16M19 8v16" stroke-width="1.6"/>') },
   { tok: 'OL', label: 'Loop L', icon: ico('<path d="M6 26h8a8 8 0 1 0-8-8"/><path d="M6 18v8"/>') },
@@ -28,7 +31,7 @@ const PALETTE = [
   { tok: 'WR', label: 'Wall R', icon: ico('<path d="M8 28V20C8 12 14 6 24 6"/><path d="M4 28V18" stroke-width="1.6"/>') },
   { tok: 'ST', label: 'Move start', icon: ico('<path d="M8 28V5"/><path d="M8 6h16l-4 5 4 5H8"/>') }
 ];
-const SURF = { road: '', dirt: 'd', water: 'w' };
+const SURF = { road: '', dirt: 'd', water: 'w', ice: 'i' };
 
 /* Move a copied segment so its first block lands on the cursor frame, rotating by whole quarter turns. */
 export function transformSegment(defs, from, to) {
@@ -79,7 +82,7 @@ export class TrackEditor {
     $('edErase').classList.toggle('active', this.tool === 'erase');
     $('edPick').classList.toggle('active', this.tool === 'pick'); $('edSelect').classList.toggle('active', this.tool === 'select');
     $('edCopy').classList.toggle('hidden', !(this.sel && this.sel.length)); $('edPaste').classList.toggle('hidden', !this.clip);
-    $('edSurface').querySelector('b').textContent = { road: 'Road', dirt: 'Dirt', water: 'Water' }[this.surface];
+    $('edSurface').querySelector('b').textContent = { road: 'Road', dirt: 'Dirt', water: 'Water', ice: 'Ice' }[this.surface];
     $('edSize').querySelector('b').textContent = 'Size ' + this.size;
     $('edLevel').textContent = 'L' + this.cursor.y;
     $('edUndo').disabled = !this.hist.length;

@@ -53,7 +53,7 @@ export class TrackBuilder {
       if (!b || !BLOCK_TYPES.includes(b.type)) throw new Error(`Block ${i}: unknown type "${b && b.type}".`);
       if (!Array.isArray(b.gridPos) || b.gridPos.length !== 3 || b.gridPos.some(v => !Number.isFinite(v))) throw new Error(`Block ${i}: gridPos must be [x, y, z].`);
       const r = (((b.rotation ?? 0) % 360) + 360) % 360; if (![0, 90, 180, 270].includes(r)) throw new Error(`Block ${i}: rotation must be 0, 90, 180 or 270.`);
-      if (b.surface != null && !['road', 'dirt', 'water'].includes(b.surface)) throw new Error(`Block ${i}: surface must be "road", "dirt" or "water".`);
+      if (b.surface != null && !['road', 'dirt', 'water', 'ice'].includes(b.surface)) throw new Error(`Block ${i}: surface must be "road", "dirt", "water" or "ice".`);
     });
     if (def.theme != null && !THEMES[def.theme]) throw new Error(`Unknown theme "${def.theme}" (use ${Object.keys(THEMES).join(', ')}).`);
     if (opts.loose) return;
@@ -97,7 +97,7 @@ export class TrackBuilder {
   }
   load(def, opts = {}) {
     TrackBuilder.validate(def, { loose: opts.loose }); this.dispose();
-    this.def = { name: String(def.name || 'Custom Track').slice(0, 40), blocks: def.blocks.map(b => { const o = { type: b.type, gridPos: b.gridPos.map(Math.round), rotation: (((b.rotation || 0) % 360) + 360) % 360 }; if ((b.type === 'curve_left' || b.type === 'curve_right') && b.size > 1) o.size = Math.round(b.size); if (b.surface === 'dirt' || b.surface === 'water') o.surface = b.surface; return o; }) };
+    this.def = { name: String(def.name || 'Custom Track').slice(0, 40), blocks: def.blocks.map(b => { const o = { type: b.type, gridPos: b.gridPos.map(Math.round), rotation: (((b.rotation || 0) % 360) + 360) % 360 }; if ((b.type === 'curve_left' || b.type === 'curve_right') && b.size > 1) o.size = Math.round(b.size); if (['dirt', 'water', 'ice'].includes(b.surface)) o.surface = b.surface; return o; }) };
     if (def.theme && def.theme !== 'stadium') this.def.theme = def.theme;
     this.theme = themeOf(def); this.groundY = this.theme.groundY;
     if (def.laps > 1) this.def.laps = Math.min(9, Math.round(def.laps));
@@ -147,12 +147,12 @@ export class TrackBuilder {
   spawn() { const b = this.startBlock, [x, z] = b.toWorld(0, -6); return { pos: new THREE.Vector3(x, b.by, z), yaw: b.ang }; }
   _hasLowerAt(b, x, z) { return this.blocksAt(x, z).some(o => o !== b && o.by + o.minH < b.by + b.minH - 1); }
   _build() {
-    const M = this.A.M, B = { road: new GeoBuf(), dirt: new GeoBuf(), wet: new GeoBuf(), water: new GeoBuf(), curb: new GeoBuf(), wall: new GeoBuf(), conc: new GeoBuf(), building: new GeoBuf(), quay: new GeoBuf(), steel: new GeoBuf() };
+    const M = this.A.M, B = { road: new GeoBuf(), dirt: new GeoBuf(), ice: new GeoBuf(), wet: new GeoBuf(), water: new GeoBuf(), curb: new GeoBuf(), wall: new GeoBuf(), conc: new GeoBuf(), building: new GeoBuf(), quay: new GeoBuf(), steel: new GeoBuf() };
     const gy = this.groundY, theme = this.def.theme || 'stadium';
     for (const b of this.blocks) {
       if (b.isPath) { this._buildPath(b, B); this._decorate(b); continue; }
       const nT = b.isCurve ? 16 * b.size : 2;
-      const R = b.surface === 'dirt' ? B.dirt : B.road;
+      const R = b.surface === 'dirt' ? B.dirt : b.surface === 'ice' ? B.ice : B.road;
       const H = (t, off) => { const [lx, lz] = b.pointAt(t, off); return [lx, lz, b.by + b.heightL(lx, lz)]; };
       const bottom = b.by + b.minH - 1.4;
       const surf = (t, off, lift, u, v) => { const [lx, lz, y] = H(t, off), [x, z] = b.toWorld(lx, lz), n = b.normalL(lx, lz); return [x, y + lift, z, u, v, n[0], n[1], n[2]]; };
@@ -176,7 +176,7 @@ export class TrackBuilder {
       this._decorate(b);
     }
     if (theme !== 'stadium') this._foundations(B, theme);
-    const shiny = { road: 1, dirt: 1, wet: 1, water: 1, curb: 1 };
+    const shiny = { road: 1, dirt: 1, ice: 1, wet: 1, water: 1, curb: 1 };
     for (const k of Object.keys(B)) {
       const g = B[k].build(); if (!g) continue;
       const m = new THREE.Mesh(g, M[k]); m.receiveShadow = true; m.castShadow = !shiny[k];
@@ -235,6 +235,7 @@ export class TrackBuilder {
   _decorate(b) {
     const M = this.A.M;
     if (b.type === 'boost' || b.type === 'turbo') { const m = this._overlay(b, ROAD_W - 2 * CURB_W - 0.6, CELL, b.type === 'turbo' ? M.turbo : M.boost, 0, true); m.geometry.attributes.uv.array.forEach((v, i, a) => { if (i % 2) a[i] = v * 2; }); m.geometry.attributes.uv.needsUpdate = true; }
+    if (b.type === 'engine_off' || b.type === 'slowmo' || b.type === 'reset') this._overlay(b, ROAD_W - 2 * CURB_W - 0.6, CELL * 0.8, M[{ engine_off: 'engineOff', slowmo: 'slowmo', reset: 'resetPad' }[b.type]], 0, true);
     if (b.type === 'finish') this._overlay(b, ROAD_W, 3.5, M.checker);
     if (b.type === 'start') this._overlay(b, ROAD_W, this.closed ? 3.5 : 0.6, this.closed ? M.checker : M.line);
     if (b.type === 'checkpoint') this._overlay(b, ROAD_W, 0.5, M.cpLine);
