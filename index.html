@@ -59,6 +59,7 @@
       <button class="dbtn" id="btnAutoAcc"><i>⏩</i><span>Auto-accelerate</span></button>
       <button class="dbtn" id="btnTilt"><i>📱</i><span>Tilt steering</span></button>
       <button class="dbtn" id="btnTiltInv"><i>⇄</i><span>Invert tilt</span></button>
+      <button class="dbtn" id="btnAssist"><i>⤓</i><span>Landing assist</span></button>
       <button class="dbtn" id="btnHaptics"><i>〰</i><span>Vibration</span></button>
     </div>
     <div class="trow"><label>Tilt sensitivity<span id="tiltVal"></span></label><input type="range" id="tiltSens" min="8" max="45" step="1"></div>
@@ -72,6 +73,7 @@
       <button class="dbtn" id="btnShadows"><i></i><span>Shadows</span></button>
       <button class="dbtn" id="btnFx"><i></i><span>Effects</span></button>
       <button class="dbtn" id="btnFps"><i>⏱</i><span>Show FPS</span></button>
+      <button class="dbtn" id="btnBloom"><i>✺</i><span>Bloom glow</span></button>
       <button class="dbtn" id="btnGap"><i>±</i><span>Live gap to PB</span></button>
     </div>
     <p class="note">Auto follows your clock: day, sunset around 6 and 18 h, night after dark. In rain, asphalt grips about 20% less, so medals get harder.</p>
@@ -157,7 +159,7 @@
 </div>
 
 
-<div id="replayBar" class="hidden"><span class="rec">● REPLAY</span><button class="pill" id="replayExit">Exit replay</button></div>
+<div id="replayBar" class="hidden"><span class="rec">● REPLAY</span><button class="pill rpb" id="rpPlay" title="Play / pause (Space)">❚❚</button><input type="range" id="rpSeek" min="0" max="1000" value="0" step="1"><span id="rpTime">0.0</span><button class="pill rpb" id="rpRate" title="Speed">1×</button><button class="pill rpb" id="rpCam" title="Camera (C)">TV</button><button class="pill" id="replayExit">Exit</button></div>
 
 <div id="genModal" class="modal hidden">
   <div class="card">

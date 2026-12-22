@@ -1,3 +1,4 @@
+import { Bloom } from './Bloom.js';
 import { Rain } from './Rain.js';
 import { CAR_CLASSES, CAR_KEYS, LIVERIES, DEFAULT_CAR } from './Cars.js';
 import { LiveGap } from './LiveGap.js';
@@ -71,6 +72,7 @@ export class GameController {
     this.loadTrack(this.findTrack(last) ? last : 'stadium-loop', false);
     this.state = 'intro'; this._msg(''); this.attractA = 0;
     this.editor = new TrackEditor(this); this.menus = new Menus(this); this.tutorial = new Tutorial(this); this.music = new Music(this.audio);
+    this.bloom = new Bloom(this.renderer, this.scene, this.camera); this.bloomOn = Store.get('apex.bloom', Store.get('apex.gfx', 'balanced') === 'quality'); this._padGlow(this.bloomOn); this.bloom.set(this.bloomOn);
     this.rainFx = new Rain(this.scene); this.weather = Store.get('apex.weather', 'clear'); this.rain = this.weather === 'rain';
     this.todKey = Store.get('apex.tod', 'auto'); applyTod(this, this.todKey); this._applyFloods();
     this._settingsUI(); this._initBack();
@@ -273,6 +275,25 @@ export class GameController {
     click('btnRestart', () => this.quickRestart()); click('tbRestart', () => this.quickRestart()); click('ftRetry', () => this.quickRestart());
     click('ftReplay', () => this.startReplay());
     click('replayExit', () => this.endReplay());
+    click('rpPlay', () => this.rpToggle());
+    click('rpRate', () => { const R = [0.25, 0.5, 1, 2], rp = this.rp; if (!rp) return; rp.rate = R[(R.indexOf(rp.rate) + 1) % R.length]; this._rpUI(); });
+    click('rpCam', () => this.rpCycleCam());
+    const seek = $('rpSeek');
+    seek.addEventListener('input', e => { e.stopPropagation(); const rp = this.rp; if (!rp || this.state !== 'replay') return; rp.t = seek.value / 1000 * this.lastRun.time; rp.first = true; rp.scrub = true; this.snapCam = true; this._rpUI(true); });
+    seek.addEventListener('pointerdown', e => { e.stopPropagation(); if (this.rp) { this.rp.wasPaused = this.rp.paused; this.rp.paused = true; } });
+    seek.addEventListener('change', () => { if (this.rp) { this.rp.paused = this.rp.wasPaused; this.rp.scrub = false; this._rpUI(); } });
+    // free camera: drag to orbit, pinch or wheel to zoom
+    const cv = this.renderer.domElement, ptrs = new Map();
+    const freeCam = () => this.state === 'replay' && this.rp && this.rp.camMode === 'free';
+    cv.addEventListener('pointerdown', e => { if (!freeCam()) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => {
+      if (!freeCam() || !ptrs.has(e.pointerId)) return; const p = ptrs.get(e.pointerId), o = this.rp.orb;
+      if (ptrs.size === 1) { o.yaw -= (e.clientX - p.x) * 0.008; o.pitch = clamp(o.pitch + (e.clientY - p.y) * 0.006, -0.15, 1.35); }
+      else { const [a, b] = [...ptrs.values()], d0 = Math.hypot(a.x - b.x, a.y - b.y); p.x = e.clientX; p.y = e.clientY; const [c, d] = [...ptrs.values()]; const d1 = Math.hypot(c.x - d.x, c.y - d.y); if (d0 > 0) o.dist = clamp(o.dist * d0 / d1, 4, 60); return; }
+      p.x = e.clientX; p.y = e.clientY;
+    });
+    const up = e => ptrs.delete(e.pointerId); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', e => { if (!freeCam()) return; e.preventDefault(); this.rp.orb.dist = clamp(this.rp.orb.dist * (1 + Math.sign(e.deltaY) * 0.1), 4, 60); }, { passive: false });
     click('btnLaps', () => this.cycleLaps());
     click('tbRespawn', () => this.respawn());
     click('btnGhost', () => { this.ghostOn = !this.ghostOn; Store.set('apex.ghost', this.ghostOn); this._syncButtons(); });
@@ -314,7 +335,9 @@ export class GameController {
     const ed = () => this.state === 'editor';
     I.on('any', () => { this.audio.init(); if (this.state === 'intro') this.startFromSplash(); });
     I.on('restart', () => { if (!ed()) this.quickRestart(); });
-    I.on('camera', () => { if (!ed()) this.toggleCam(); });
+    I.on('camera', () => { if (ed()) return; if (this.state === 'replay') this.rpCycleCam(); else this.toggleCam(); });
+    I.on('space', () => { if (this.state === 'replay') this.rpToggle(); });
+    I.on('seek', s => { if (this.state === 'replay') this.rpSeekBy(s); });
     I.on('respawn', () => { if (!ed()) this.respawn(); });
     $('splash').addEventListener('click', e => { if (e.target.closest('#spShare')) return; this.audio.init(); this.startFromSplash(); });
     click('spShare', () => this.shareGame());
@@ -478,7 +501,8 @@ export class GameController {
     if ($('drawer').classList.contains('open')) { $('drawer').classList.remove('open'); return true; }
     if (this.state === 'editor') { this.editor.close(false); this.menus.showHome(); return true; }
     if (this.state === 'paused') { this.resume(); return true; }
-    if (['running', 'countdown', 'ready', 'finished', 'replay'].includes(this.state)) { if (this.state === 'replay') this.endReplay(); this.pause(); return true; }
+    if (this.state === 'replay') { this.endReplay(); return true; }
+    if (['running', 'countdown', 'ready', 'finished'].includes(this.state)) { this.pause(); return true; }
     if (this.state === 'menu' && this.menus.pane !== 'home') { this.menus.show('home'); return true; }
     if (this.state === 'menu') { this.menus.exitToTitle(); return true; }
     return false; // on the title screen: let the gesture leave the app
@@ -585,10 +609,10 @@ export class GameController {
 
   /* ---------- race flow ---------- */
   restart(countdown) {
-    this.physics.setClass(this.carCfg.cls); this.physics.wet = !!this.rain;
+    this.physics.setClass(this.carCfg.cls); this.physics.wet = !!this.rain; this.physics.assist = this.assistOn !== false;
     if (this.menus) { this.menus.closePause(); this.menus.hide(); } this.audio.duckMusic && this.audio.duckMusic(1);
     if (this._booted) { this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); } // any real (re)start leaves the splash
-    if (this.state === 'replay') this.$('replayBar').classList.add('hidden');
+    if (this.state === 'replay') { this.$('replayBar').classList.add('hidden'); document.body.classList.remove('replaying', 'freecam'); }
     const sp = this.track.spawn(); this.physics.reset(sp.pos, sp.yaw);
     this.state = countdown ? 'countdown' : 'ready'; this.cd = 3; this.cdShown = 0;
     this.raceTicks = 0; this.finalTime = null; this.nextCp = 0; this.splits = []; this.lastCp = null;
@@ -739,14 +763,28 @@ export class GameController {
   startReplay() {
     if (!this.lastRun || this.lastRun.frames.length < 16) return;
     this.state = 'replay';
-    this.rp = { t: 0, rec: new GhostRecorder(), spin: 0, prev: new THREE.Vector3(), cam: null, camT: 0, chaseT: 0, look: new THREE.Vector3(), first: true };
+    this.rp = { t: 0, rec: new GhostRecorder(), spin: 0, prev: new THREE.Vector3(), cam: null, camT: 0, chaseT: 0, look: new THREE.Vector3(), first: true,
+      paused: false, rate: 1, camMode: Store.get('apex.rpCam', 'tv'), orb: { yaw: 2.4, pitch: 0.35, dist: 11 } };
     this.rp.rec.setPlayback(this.lastRun.frames);
     if (!this._cams) this._cams = this._buildCams();
-    this.el.finish.classList.add('hidden'); this.$('replayBar').classList.remove('hidden');
-    this._delta('', null, 0); this._msg('');
+    this.el.finish.classList.add('hidden'); this.$('replayBar').classList.remove('hidden'); document.body.classList.add('replaying');
+    this._delta('', null, 0); this._msg(''); this._rpUI();
+  }
+  rpToggle() { const rp = this.rp; if (!rp || this.state !== 'replay') return; if (!rp.paused && rp.t >= this.lastRun.time) rp.t = 0; rp.paused = !rp.paused; this._rpUI(); }
+  rpCycleCam() { const rp = this.rp; if (!rp) return; const M = ['tv', 'chase', 'free']; rp.camMode = M[(M.indexOf(rp.camMode) + 1) % M.length]; Store.set('apex.rpCam', rp.camMode); rp.cam = null; this.snapCam = true; this._rpUI(); }
+  rpSeekBy(s) { const rp = this.rp; if (!rp || this.state !== 'replay') return; rp.t = clamp(rp.t + s, 0, this.lastRun.time); rp.first = true; this.snapCam = true; this._rpUI(true); }
+  _rpUI(timeOnly) {
+    const rp = this.rp, $ = this.$; if (!rp) return;
+    $('rpTime').textContent = fmtTime(Math.min(rp.t, this.lastRun.time)).replace(/^00:/, '');
+    if (!rp.scrub) $('rpSeek').value = Math.round(Math.min(1, rp.t / this.lastRun.time) * 1000);
+    if (timeOnly) return;
+    $('rpPlay').textContent = rp.paused ? '▶' : '❚❚'; $('rpRate').textContent = rp.rate + '×';
+    $('rpCam').textContent = { tv: 'TV', chase: 'Chase', free: 'Free' }[rp.camMode];
+    document.body.classList.toggle('freecam', rp.camMode === 'free');
   }
   endReplay() {
     if (this.state !== 'replay') return;
+    document.body.classList.remove('replaying', 'freecam');
     this.state = 'finished'; this.$('replayBar').classList.add('hidden'); this.el.finish.classList.remove('hidden'); this.snapCam = true;
     const P = this.physics; _pos.copy(P.pos); _quat.copy(P.quat);
   }
@@ -764,9 +802,10 @@ export class GameController {
     return cams;
   }
   _replayPose(dt) {
-    const rp = this.rp; rp.t += dt;
-    if (rp.t > this.lastRun.time + 1.2) { this.endReplay(); return 0; }
+    const rp = this.rp; dt = rp.paused ? 0 : dt * rp.rate; rp.t += dt;
+    if (rp.t >= this.lastRun.time + 0.8) { rp.t = this.lastRun.time + 0.8; rp.paused = true; this._rpUI(); } // hold on the last frame
     rp.rec.sample(rp.t, _pos, _quat);
+    this._rpAcc = (this._rpAcc || 0) + 1; if (this._rpAcc % 6 === 0) this._rpUI(true);
     const d = rp.first ? 0 : _pos.distanceTo(rp.prev); rp.first = false; rp.prev.copy(_pos);
     const sp = dt > 0 ? d / dt : 0; rp.spin = (rp.spin + d / 0.37) % (Math.PI * 2);
     rp.speed = lerp(rp.speed || 0, sp, 0.2);
@@ -774,6 +813,15 @@ export class GameController {
   }
   _replayCamera(dt) {
     const rp = this.rp, cam = this.camera;
+    if (rp.camMode === 'chase') { this._camera(dt); return; }
+    if (rp.camMode === 'free') {
+      const o = rp.orb; if (this.snapCam) rp.look.copy(_pos); else rp.look.lerp(_pos, 1 - Math.exp(-12 * dt));
+      cam.position.set(rp.look.x + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist, rp.look.y + 0.8 + Math.sin(o.pitch) * o.dist, rp.look.z + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist);
+      cam.position.y = Math.max(cam.position.y, this.track.groundY + 0.6);
+      cam.up.set(0, 1, 0); cam.lookAt(rp.look.x, rp.look.y + 0.8, rp.look.z);
+      if (cam.fov !== 55) { cam.fov = 55; cam.updateProjectionMatrix(); }
+      this.sky.position.copy(cam.position); this.snapCam = false; return;
+    }
     rp.camT += dt; rp.chaseT -= dt;
     let best = null, bd = Infinity;
     for (const c of this._cams) { const dd = c.distanceTo(_pos); if (dd < bd) { bd = dd; best = c; } }
@@ -844,6 +892,8 @@ export class GameController {
     tog('btnTilt', async () => { const ok = await I.setTilt(!I.tilt.on); if (!ok && !I.tilt.on) this._msg('Tilt steering is off (no motion sensor access)', 2); this._syncSettings(); });
     tog('btnTiltInv', () => { I.tilt.inv = !I.tilt.inv; Store.set('apex.tiltInv', I.tilt.inv); });
     tog('btnHaptics', () => { this.hapticsOn = !this.hapticsOn; Store.set('apex.haptics', this.hapticsOn); this.haptic(30); });
+    tog('btnAssist', () => { this.assistOn = !this.assistOn; Store.set('apex.assist', this.assistOn); this.physics.assist = this.assistOn !== false; });
+    tog('btnBloom', () => this.setBloom(!this.bloomOn));
     tog('btnGap', () => { this.gapOn = !this.gapOn; Store.set('apex.gap', this.gapOn); });
     tog('btnFps', () => { this.fpsOn = !this.fpsOn; Store.set('apex.fps', this.fpsOn); $('fps').classList.toggle('hidden', !this.fpsOn); });
     $('carCls').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); if (b.classList.contains('locked')) { this._msg(`Unlock with ${CAR_CLASSES[b.dataset.k].unlock} campaign medals`, 1.8); return; } this.setCar({ cls: b.dataset.k }); });
@@ -859,7 +909,7 @@ export class GameController {
     $('gfxPreset').addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.setPreset(b.dataset.v); });
     $('wxSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; this.weather = b.dataset.v; Store.set('apex.weather', this.weather); this._resolveWeather(); if (this.state === 'running' || this.state === 'paused') this._msg('Grip changes from the next run', 1.6); this._syncSettings(); });
     $('todSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; this.todKey = b.dataset.v; Store.set('apex.tod', this.todKey); applyTod(this, this.todKey); this._applyFloods(); this._syncSettings(); });
-    this.gapOn = Store.get('apex.gap', true) !== false; this.hapticsOn = Store.get('apex.haptics', true) !== false; this.fpsOn = !!Store.get('apex.fps', false); $('fps').classList.toggle('hidden', !this.fpsOn);
+    this.gapOn = Store.get('apex.gap', true) !== false; this.assistOn = Store.get('apex.assist', true) !== false; this.hapticsOn = Store.get('apex.haptics', true) !== false; this.fpsOn = !!Store.get('apex.fps', false); $('fps').classList.toggle('hidden', !this.fpsOn);
     this.gfx = Store.get('apex.gfx', 'balanced'); this._applyPresetRes();
     this._syncSettings();
   }
@@ -877,7 +927,7 @@ export class GameController {
   _syncSettings() {
     const $ = this.$, I = this.input, A = this.audio;
     $('btnAutoAcc').classList.toggle('active', I.autoAccel); $('btnTilt').classList.toggle('active', I.tilt.on);
-    $('btnTiltInv').classList.toggle('active', I.tilt.inv); $('btnHaptics').classList.toggle('active', this.hapticsOn); $('btnFps').classList.toggle('active', this.fpsOn); $('btnGap').classList.toggle('active', this.gapOn);
+    $('btnTiltInv').classList.toggle('active', I.tilt.inv); $('btnHaptics').classList.toggle('active', this.hapticsOn); $('btnFps').classList.toggle('active', this.fpsOn); $('btnGap').classList.toggle('active', this.gapOn); $('btnBloom').classList.toggle('active', this.bloomOn); $('btnAssist').classList.toggle('active', this.assistOn);
     $('tiltVal').textContent = I.tilt.sens + '°';
     $('volMasterV').textContent = Math.round(A.vol.master * 100) + '%'; $('volMusicV').textContent = Math.round(A.vol.music * 100) + '%'; $('volSfxV').textContent = Math.round(A.vol.sfx * 100) + '%';
     $('gfxPreset').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === this.gfx));
@@ -890,9 +940,13 @@ export class GameController {
   setPreset(p) {
     this.gfx = p; Store.set('apex.gfx', p);
     const cfg = { performance: [false, false, 1024], balanced: [true, true, 1024], quality: [true, true, 2048] }[p];
+    this.setBloom(p === 'quality');
     const sh = this.sun.shadow; sh.mapSize.set(cfg[2], cfg[2]); if (sh.map) { sh.map.dispose(); sh.map = null; }
     this.setShadows(cfg[0]); this.setFx(cfg[1]); this._applyPresetRes(); this._syncSettings();
   }
+  // with bloom on, pads render above white so they glow; without it they keep their plain texture colours
+  _padGlow(on) { const M = this.A.M; for (const k of ['boost', 'turbo', 'engineOff', 'slowmo', 'resetPad']) if (M[k]) M[k].color.setScalar(on ? 1.9 : 1); }
+  setBloom(on) { this._padGlow(on); this.bloomOn = on; Store.set('apex.bloom', on); this.bloom.set(on); this.bloom.strength(this.todName !== 'day'); this._syncSettings && this.$('btnBloom') && this.$('btnBloom').classList.toggle('active', on); }
   _applyPresetRes() {
     GameController.budget = { performance: [1.4e6, 1.25], balanced: [2.6e6, 1.75], quality: [3.8e6, 2] }[this.gfx] || [2.6e6, 1.75];
     this._resize();
@@ -932,7 +986,7 @@ export class GameController {
   _delta(text, cls, dur) { const d = this.el.delta; d.textContent = text; d.className = cls ? 'show ' + cls : ''; this.deltaT = dur; }
   // Cap the drawing buffer at ~2.6 megapixels so big tablet screens keep their frame rate.
   static pixelRatio() { const [px, cap] = GameController.budget || [2.6e6, 1.75]; return Math.max(1, Math.min(window.devicePixelRatio || 1, cap, Math.sqrt(px / (innerWidth * innerHeight)))); }
-  _resize() { this.renderer.setPixelRatio(GameController.pixelRatio()); this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.fx && this.fx.resize(); }
+  _resize() { this.renderer.setPixelRatio(GameController.pixelRatio()); this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.fx && this.fx.resize(); this.bloom && this.bloom.resize(); }
   setShadows(on) {
     this.shadowsOn = on; Store.set('apex.shadows', on); this.renderer.shadowMap.enabled = on;
     this.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
@@ -954,7 +1008,7 @@ export class GameController {
       this.editor.frame(dt); this.sky.material.uniforms.time.value += dt;
       this.ghostCar.root.visible = false; this.rivalCar.root.visible = false; this.shadow.visible = false;
       if (this.shadowsOn) { this.sun.target.position.set(this.editor.cam.tx, 0, this.editor.cam.tz); this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunDir, 200); }
-      this.renderer.render(this.scene, this.camera); return;
+      this.bloom.render(); return;
     }
     this._fps(dt); this._musicState();
     if (this.state === 'paused') dt = 0; // freeze effects, sky and camera; the clock is frozen because step() idles
@@ -1023,7 +1077,7 @@ export class GameController {
     if (this.countT > 0 && this.state !== 'countdown') { this.countT -= dt; if (this.countT <= 0) this._count(''); }
     if (replay) this.audio.update(speed / T.maxSpeed, speed > 5 ? 1 : 0, 0, true, true);
     else this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && !P.engineOff && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
-    this.renderer.render(this.scene, this.camera);
+    this.bloom.render();
   }
   // Onboard view from the driver's helmet: locked to the car's full orientation (pitch, roll, loops).
   _cockpit(dt) {

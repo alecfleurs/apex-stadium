@@ -297,3 +297,12 @@ body.paused #touch,body.paused #tl{opacity:.2;pointer-events:none}
 .livsw button i{display:block;width:100%;height:100%;border-radius:50%;background:conic-gradient(var(--p) 0 50%,var(--s) 0 80%,var(--a) 0)}
 .livsw button.on{border-color:#fff}
 .numrow{display:flex;align-items:center;gap:12px}.numrow b{font:900 italic 22px var(--mono);min-width:42px;text-align:center}
+
+/* v1.10 replay controls */
+#replayBar{gap:8px;max-width:calc(100vw - 24px)}
+#replayBar .rpb{min-width:42px;padding:6px 10px}
+#rpSeek{width:min(34vw,320px);accent-color:var(--acc)}
+#rpTime{font:700 13px var(--mono);min-width:58px;text-align:right}
+body.replaying #touch{display:none}
+body.freecam canvas{cursor:grab;touch-action:none}
+body.touch.replaying #replayBar{top:auto;bottom:calc(14px + env(safe-area-inset-bottom))}

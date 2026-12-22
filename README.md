@@ -27,6 +27,9 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - **Three car classes**: Stadium (fastest on asphalt, the medal reference), Rally (unlocks at 5 campaign medals; grips on dirt and grass, lower top speed), Snow (unlocks at 10; studded tyres hold on ice, slower elsewhere). Each has its own bodywork; the PB ghost is drawn in the class it was set with
 - **Liveries**: ten colour schemes and a race number (1-99) shown on the sidepods and nose
 - **Weather**: Clear, Rain or Random. Rain brings an overcast sky, falling rain, wet glossy asphalt, wheel spray, a rain sound and about 20% less grip on asphalt
+- **Replay controls**: pause, scrub along a timeline, 0.25×-2× speed, and three cameras (TV trackside, chase, free orbit with drag and pinch). Keys: Space pause, ← → jump 2 s, C camera
+- **Bloom glow** (Graphics, on by default with the Quality preset): lamps, headlights, lit windows and boost/effect pads glow, stronger at night
+- **Landing assist** (Controls, on by default): in the air the nose lines up with the direction of travel and the car drifts gently toward the middle of a straight below
 - **Live gap to your PB**: a bar under the timer shows how far ahead or behind your best run you are, updated as you drive, alongside the split at every checkpoint
 - **Daily challenge**: one seeded track per day (difficulty, theme and sprint/circuit rotate), personal history and streak
 - **Tutorial**: 7 interactive steps on a practice track
@@ -66,6 +69,7 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/Effects.js` | particles, skid marks, speed streaks, camera shake |
 | `src/Editor.js` | touch track editor |
 | `src/Cars.js` | car classes (per-surface handling) and liveries |
+| `src/Bloom.js` | optional bloom post-processing |
 | `src/Rain.js` | GPU rain streaks around the camera |
 | `src/LiveGap.js` | live time gap to the PB ghost |
 | `src/tracks/campaign.json` | the 25 frozen campaign tracks |

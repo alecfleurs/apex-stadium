@@ -39,3 +39,23 @@ describe('car classes', () => {
     for (const c of ['stadium', 'rally', 'snow']) expect(runAutopilot(def, { carClass: c }).ok, c).toBe(true);
   });
 });
+
+describe('landing assist', () => {
+  it('straightens the car and pulls it toward the centre in the air', () => {
+    const tr = track('ST S S U v S S S S S S S S');
+    const run = assist => {
+      const P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }), sp = tr.spawn(); P.reset(sp.pos, sp.yaw); P.assist = assist;
+      let airYaw = 0, steered = false;
+      for (let i = 0; i < 400; i++) {
+        const inAir = !P.grounded;
+        if (inAir && !steered) { steered = true; P.yaw += 0.35; P.pos.x += 3; } // knocked sideways at take-off
+        P.step({ throttle: true, brake: false, steer: 0 }, DT);
+        if (steered && P.grounded) { airYaw = Math.abs(Math.atan2(Math.sin(P.yaw - Math.atan2(P.vel.x, P.vel.z)), Math.cos(P.yaw - Math.atan2(P.vel.x, P.vel.z)))); return { slip: airYaw, x: Math.abs(P.pos.x - sp.pos.x) }; }
+      }
+      return null;
+    };
+    const a = run(true), b = run(false);
+    expect(a && b).toBeTruthy();
+    expect(a.slip).toBeLessThan(b.slip * 0.5);
+  });
+});

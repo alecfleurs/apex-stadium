@@ -14,7 +14,7 @@ export class InputManager {
       const k = e.code;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Backspace'].includes(k)) e.preventDefault();
       this.emit('any');
-      if (!e.repeat) { if (k === 'KeyR') this.emit('restart'); if (k === 'KeyC') this.emit('camera'); if (k === 'Enter' || k === 'Backspace') this.emit('respawn'); }
+      if (!e.repeat) { if (k === 'KeyR') this.emit('restart'); if (k === 'KeyC') this.emit('camera'); if (k === 'Space') this.emit('space'); if (k === 'ArrowLeft' || k === 'ArrowRight') this.emit('seek', k === 'ArrowLeft' ? -2 : 2); if (k === 'Enter' || k === 'Backspace') this.emit('respawn'); }
       this.keys.add(k);
     });
     window.addEventListener('keyup', e => this.keys.delete(e.code));
@@ -38,7 +38,7 @@ export class InputManager {
     this.tilt.v += (Math.max(-1, Math.min(1, v)) - this.tilt.v) * 0.5;
   }
   on(n, f) { (this.h[n] = this.h[n] || []).push(f); }
-  emit(n) { (this.h[n] || []).forEach(f => f()); }
+  emit(n, ...a) { (this.h[n] || []).forEach(f => f(...a)); }
   bindTouch(map) {
     const els = Object.values(map);
     const update = e => {

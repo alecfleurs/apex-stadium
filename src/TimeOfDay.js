@@ -43,12 +43,13 @@ export function applyTod(game, key) {
   game.car.lampMat.emissiveIntensity = 0.3 + 3 * T.lights;
   (game.floods || []).forEach(l => { l.intensity = 2.2 * T.lights; l.visible = T.lights > 0.01; });
   (game.floodLamps || []).forEach(m => { m.material.color.setScalar(0.6 + 0.4 * T.lights); });
-  const M = game.A.M; M.building.emissiveIntensity = 1.1 * T.windows;
+  const M = game.A.M; M.building.emissiveIntensity = 1.6 * T.windows;
   // wet asphalt: darker, glossier, more reflective
   if (!game._dry) game._dry = { r: M.road.roughness, e: M.road.envMapIntensity, c: M.road.color.clone(), cr: M.curb.roughness };
   const D = game._dry, wet = !!game.rain;
   M.road.roughness = wet ? 0.28 : D.r; M.road.envMapIntensity = wet ? 1.0 : D.e; M.road.color.copy(D.c).multiplyScalar(wet ? 0.72 : 1); M.curb.roughness = wet ? 0.3 : D.cr;
   if (game.rainFx) game.rainFx.set(wet, name !== 'day');
+  if (game.bloom) game.bloom.strength(name !== 'day');
   // re-bake image-based lighting from the new sky
   game.envGround.material.color.setHex(T.env);
   const old = s.environment, pm = new THREE.PMREMGenerator(game.renderer);

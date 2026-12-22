@@ -7,7 +7,7 @@ const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _rh = new THREE.Vector
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _xA = new THREE.Vector3(1, 0, 0);
 export class PhysicsEngine {
   constructor(track, tuning, carClass = 'stadium') {
-    this.track = track; this.tuning = tuning; this.setClass(carClass); this.wet = false;
+    this.track = track; this.tuning = tuning; this.setClass(carClass); this.wet = false; this.assist = false;
     this.pos = new THREE.Vector3(); this.prevPos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     this.quat = new THREE.Quaternion(); this.prevQuat = new THREE.Quaternion();
     this.upVis = new THREE.Vector3(0, 1, 0); this.groundN = new THREE.Vector3(0, 1, 0);
@@ -192,8 +192,21 @@ export class PhysicsEngine {
     this.airPitch += (tp - this.airPitch) * Math.min(1, 3 * dt);
     this.vel.y += ((br ? 1 : 0) - (th ? 1 : 0)) * 2.5 * ac * dt;
     this.vel.multiplyScalar(1 - 0.02 * dt);
+    if (this.assist) this._landingAssist(dt);
     this.braking = !!br; this.slip = 0; this.drifting = false; this.vl = 0;
     this.vf = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
+  }
+  /* Landing assist (setting, off for the autopilot): with no steering input the nose turns to the direction of
+     travel so the car lands straight, and over a straight block the car drifts gently toward the centreline. */
+  _landingAssist(dt) {
+    const v = this.vel, hv = Math.hypot(v.x, v.z); if (hv < 5) return;
+    if (Math.abs(this.steerS) < 0.15) { let d = Math.atan2(v.x, v.z) - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); this.yaw += d * Math.min(1, 3 * dt); }
+    let best = null;
+    for (const b of this.track.blocksAt(this.pos.x, this.pos.z)) if (!b.isCurve && !b.isPath && b.by <= this.pos.y + 0.5 && (!best || b.by > best.by)) best = b;
+    if (!best) return;
+    const [lx] = best.toLocal(this.pos.x, this.pos.z); if (Math.abs(lx) < 1.5) return;
+    const [rx, rz] = best.vecToWorld(1, 0), a = clamp(-lx * 0.9, -4, 4) * dt;
+    v.x += rx * a; v.z += rz * a;
   }
   _walls() {
     const p = this.pos, q = this.prevPos, cands = this.track.blocksAt(p.x, p.z).slice();
