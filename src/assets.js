@@ -89,10 +89,16 @@ export function createAssets(renderer) {
     g.putImageData(img, 0, 0);
   }, 3.5);
   T.seaN = T.waterN.clone(); T.seaN.needsUpdate = true; T.seaN.repeat.set(450, 450);
+  const litWin = [];
   T.building = tex(128, 256, (g, w, h) => {
     g.fillStyle = '#7d8896'; g.fillRect(0, 0, w, h);
-    for (let y = 6; y < h; y += 16) for (let x = 6; x < w; x += 16) { const lit = rnd(); g.fillStyle = lit < 0.12 ? '#ffe7a8' : lit < 0.55 ? '#33475e' : '#4c6580'; g.fillRect(x, y, 10, 10); }
+    for (let y = 6; y < h; y += 16) for (let x = 6; x < w; x += 16) { const lit = rnd(); if (lit < 0.3) litWin.push([x, y, lit < 0.12]); g.fillStyle = lit < 0.12 ? '#ffe7a8' : lit < 0.55 ? '#33475e' : '#4c6580'; g.fillRect(x, y, 10, 10); }
     g.fillStyle = 'rgba(0,0,0,.12)'; for (let x = 0; x < w; x += 32) g.fillRect(x, 0, 2, h);
+  });
+  // Night: only lit windows glow (warm, with a few cooler office lights)
+  T.buildingE = tex(128, 256, (g, w, h) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    for (const [x, y, warm] of litWin) { g.fillStyle = warm ? '#ffd889' : '#9fc4ff'; g.fillRect(x, y, 10, 10); }
   });
   T.quay = tex(128, 128, (g, w, h) => {
     g.fillStyle = '#9ea4a8'; g.fillRect(0, 0, w, h);
@@ -124,7 +130,7 @@ export function createAssets(renderer) {
     grass: std({ map: T.grass, roughness: 1, envMapIntensity: 0.2 }),
     street: std({ map: T.street, roughness: 0.9 }),
     sea: std({ color: 0x1e5f86, normalMap: T.seaN, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.04, metalness: 0.1, envMapIntensity: 1.25 }),
-    building: std({ map: T.building, roughness: 0.6, envMapIntensity: 0.6 }),
+    building: std({ map: T.building, emissive: 0xffffff, emissiveMap: T.buildingE, emissiveIntensity: 0, roughness: 0.6, envMapIntensity: 0.6 }),
     quay: std({ map: T.quay, roughness: 0.9 }),
     steel: std({ color: 0xe9edf2, roughness: 0.35, metalness: 0.6, envMapIntensity: 0.9, side: THREE.DoubleSide })
   };
