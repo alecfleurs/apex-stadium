@@ -1,5 +1,5 @@
 /* Apex Stadium service worker: network-first for pages, cache-first for hashed build assets. */
-const CACHE = 'apex-v1.8.0';
+const CACHE = 'apex-v1.9.0';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'])).then(() => self.skipWaiting()));
 });

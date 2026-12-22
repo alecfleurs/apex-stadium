@@ -1,0 +1,41 @@
+import { describe, it, expect } from 'vitest';
+import { compileTokens } from '../src/TrackGenerator.js';
+import { TrackBuilder } from '../src/TrackBuilder.js';
+import { PhysicsEngine } from '../src/PhysicsEngine.js';
+import { runAutopilot } from '../src/Autopilot.js';
+import { DEFAULT_TUNING, DT } from '../src/constants.js';
+
+const track = prog => new TrackBuilder(null, null).load(compileTokens('t', prog + ' F S'), { build: false });
+// distance covered from a standing start in a straight line
+const dist = (prog, cls, secs, wet = false) => {
+  const tr = track(prog), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }, cls), sp = tr.spawn(); P.reset(sp.pos, sp.yaw); P.wet = wet;
+  for (let i = 0; i < secs * 60; i++) P.step({ throttle: true, brake: false, steer: 0 }, DT);
+  return P.pos.z - sp.pos.z;
+};
+const slide = (s, cls, wet = false) => {
+  const tr = track(`ST S S S S S S${s} S${s} S${s} S${s} S${s} S${s} S${s}`), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }, cls), sp = tr.spawn(); P.reset(sp.pos, sp.yaw); P.wet = wet;
+  let k = -1, m = 0;
+  for (let i = 0; i < 480; i++) { P.step({ throttle: true, brake: false, steer: P.pos.z > 150 ? 0.5 : 0 }, DT); if (P.pos.z > 150 && k < 0) k = i; if (k >= 0 && i < k + 30) m = Math.max(m, Math.abs(P.vl)); }
+  return m;
+};
+const road = 'ST ' + Array(30).fill('S').join(' '), dirt = 'ST ' + Array(30).fill('Sd').join(' ');
+
+describe('car classes', () => {
+  it('stadium is fastest on asphalt', () => {
+    expect(dist(road, 'stadium', 10)).toBeGreaterThan(dist(road, 'rally', 10));
+    expect(dist(road, 'stadium', 10)).toBeGreaterThan(dist(road, 'snow', 10));
+  });
+  it('rally is fastest on dirt', () => {
+    expect(dist(dirt, 'rally', 10)).toBeGreaterThan(dist(dirt, 'stadium', 10) * 1.08);
+  });
+  it('snow grips on ice', () => {
+    expect(slide('i', 'snow')).toBeLessThan(slide('i', 'stadium') * 0.5);
+  });
+  it('rain cuts asphalt grip', () => {
+    expect(slide('', 'stadium', true)).toBeGreaterThan(slide('', 'stadium', false));
+  });
+  it('every class can finish a built-in track', () => {
+    const def = compileTokens('t', 'ST S S C S R2 S S L2 Sd Sd S C S R3i Si S S F S S');
+    for (const c of ['stadium', 'rally', 'snow']) expect(runAutopilot(def, { carClass: c }).ok, c).toBe(true);
+  });
+});

@@ -79,6 +79,7 @@ export function createAssets(renderer) {
     g.fillStyle = '#5c9b3a'; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#66a743'; g.fillRect(0, h / 2, w, h / 2);
     for (let i = 0; i < 5000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,160,.05)' : 'rgba(0,40,0,.07)'; g.fillRect(rnd() * w, rnd() * h, 1.5, 1.5); }
   });
+  T.treadSnow = tex(64, 16, (g, w, h) => { g.fillStyle = '#1a1c20'; g.fillRect(0, 0, w, h); g.fillStyle = '#3b3e45'; for (let x = 0; x < w; x += 8) { g.fillRect(x, 0, 3, h); } g.fillStyle = '#d8dde4'; for (let x = 2; x < w; x += 6) for (let y = 2; y < h; y += 6) g.fillRect(x + (y % 12 ? 2 : 0), y, 1.5, 1.5); });
   T.tread = tex(64, 16, (g, w, h) => { g.fillStyle = '#16171a'; g.fillRect(0, 0, w, h); g.fillStyle = '#34363b'; for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3, h); });
   T.rim = tex(128, 128, (g, w, h) => {
     g.fillStyle = '#141517'; g.beginPath(); g.arc(64, 64, 64, 0, Math.PI * 2); g.fill();

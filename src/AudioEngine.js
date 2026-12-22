@@ -27,6 +27,18 @@ export class AudioEngine {
     this.scrBP = c.createBiquadFilter(); this.scrBP.type = 'bandpass'; this.scrBP.frequency.value = 1900; this.scrBP.Q.value = 6;
     this.scrGain = c.createGain(); this.scrGain.gain.value = 0;
     this.scr.connect(this.scrBP); this.scrBP.connect(this.scrGain); this.scrGain.connect(this.master); this.scr.start();
+    if (this._rainWanted) this.setRain(true);
+  }
+  // rain bed: filtered noise
+  setRain(on) {
+    if (!this.ctx) { this._rainWanted = on; return; }
+    if (!this.rainG) {
+      const c = this.ctx, src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+      this.rainG = c.createGain(); this.rainG.gain.value = 0; src.connect(hp); hp.connect(lp); lp.connect(this.rainG); this.rainG.connect(this.master); src.start();
+    }
+    this.rainG.gain.setTargetAtTime(on ? 0.09 : 0, this.ctx.currentTime, 0.4);
   }
   setMuted(m) { this.muted = m; Store.set('apex.muted', m); if (this.main) this.main.gain.setTargetAtTime(m ? 0 : this.vol.master, this.ctx.currentTime, 0.02); }
   setVolume(k, v) {

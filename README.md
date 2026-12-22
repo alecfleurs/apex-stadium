@@ -24,6 +24,9 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - **Pause menu** on the settings button (and the Android back gesture): Resume, Restart, Respawn, Edit / Share track, Settings, Main menu. Auto-pause when the app is switched away or the phone is turned upright
 - **Campaign**: 25 tracks in five tiers (White, Green, Blue, Red, Black). A tier opens once you hold medals on 4 of the 5 tracks before it; campaign circuits race a fixed lap count. The finish screen offers the next track
 - **Special blocks**: ice (very little grip, long slides), engine off (no throttle until the next checkpoint or a reset pad), slow-motion (the car runs at half speed for 5 s while the clock keeps going), reset (cancels engine off, slow-motion and boosts)
+- **Three car classes**: Stadium (fastest on asphalt, the medal reference), Rally (unlocks at 5 campaign medals; grips on dirt and grass, lower top speed), Snow (unlocks at 10; studded tyres hold on ice, slower elsewhere). Each has its own bodywork; the PB ghost is drawn in the class it was set with
+- **Liveries**: ten colour schemes and a race number (1-99) shown on the sidepods and nose
+- **Weather**: Clear, Rain or Random. Rain brings an overcast sky, falling rain, wet glossy asphalt, wheel spray, a rain sound and about 20% less grip on asphalt
 - **Live gap to your PB**: a bar under the timer shows how far ahead or behind your best run you are, updated as you drive, alongside the split at every checkpoint
 - **Daily challenge**: one seeded track per day (difficulty, theme and sprint/circuit rotate), personal history and streak
 - **Tutorial**: 7 interactive steps on a practice track
@@ -62,6 +65,8 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/GhostShare.js` | compact ghost share codes |
 | `src/Effects.js` | particles, skid marks, speed streaks, camera shake |
 | `src/Editor.js` | touch track editor |
+| `src/Cars.js` | car classes (per-surface handling) and liveries |
+| `src/Rain.js` | GPU rain streaks around the camera |
 | `src/LiveGap.js` | live time gap to the PB ghost |
 | `src/tracks/campaign.json` | the 25 frozen campaign tracks |
 | `src/Menu.js` | main menu, track browser, records, pause menu, tutorial, daily challenge |

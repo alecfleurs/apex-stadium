@@ -1,3 +1,5 @@
+import { Rain } from './Rain.js';
+import { CAR_CLASSES, CAR_KEYS, LIVERIES, DEFAULT_CAR } from './Cars.js';
 import { LiveGap } from './LiveGap.js';
 import * as THREE from 'three';
 import { GROUND_Y, HALF_W, DT, GHOST_EVERY, UP, SUN_DIR, SKY, clamp, lerp, mulberry32, fmtTime, fmtDelta, hashStr, b64enc, b64dec, Store, TUNING_SPEC, DEFAULT_TUNING, ICON } from './constants.js';
@@ -44,14 +46,14 @@ export class GameController {
     this.track = new TrackBuilder(this.scene, this.A);
     this.physics = new PhysicsEngine(this.track, this.tuning);
     this.ghost = new GhostRecorder(); this.audio = new AudioEngine(); this.input = new InputManager();
-    this.car = buildCar(this.A, false); this.scene.add(this.car.root);
-    this.car.root.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    // headlights (only lit at sunset / night)
+    this.carCfg = { ...DEFAULT_CAR, ...Store.get('apex.car', {}) };
+    // headlights (only lit at sunset / night); they move with the car model when it is rebuilt
     this.headlights = [-0.55, 0.55].map(x => {
       const l = new THREE.SpotLight(0xfff1d6, 0, 140, 0.42, 0.55, 1); l.position.set(x, 0.55, 2.4); l.target.position.set(x * 2, 0, 34);
-      this.car.root.add(l, l.target); l.visible = false; return l;
+      l.visible = false; return l;
     });
-    this.ghostCar = buildCar(this.A, true); this.ghostCar.root.visible = false; this.scene.add(this.ghostCar.root);
+    this._buildPlayerCar();
+    this.ghostCar = buildCar(this.A, true); this.ghostCar.cls = 'stadium'; this.ghostCar.root.visible = false; this.scene.add(this.ghostCar.root);
     this.rivalCar = buildCar(this.A, true, 0xffa035); this.rivalCar.root.visible = false; this.scene.add(this.rivalCar.root);
     this.rival = null; this.rivalRec = new GhostRecorder();
     this.fx = new Effects(this.scene, r); this.fx.setEnabled(this.fxOn); this.fxQ = []; this.emitAcc = {};
@@ -69,6 +71,7 @@ export class GameController {
     this.loadTrack(this.findTrack(last) ? last : 'stadium-loop', false);
     this.state = 'intro'; this._msg(''); this.attractA = 0;
     this.editor = new TrackEditor(this); this.menus = new Menus(this); this.tutorial = new Tutorial(this); this.music = new Music(this.audio);
+    this.rainFx = new Rain(this.scene); this.weather = Store.get('apex.weather', 'clear'); this.rain = this.weather === 'rain';
     this.todKey = Store.get('apex.tod', 'auto'); applyTod(this, this.todKey); this._applyFloods();
     this._settingsUI(); this._initBack();
     this.$('spVer').textContent = 'v' + APP_VERSION; this._booted = true;
@@ -356,16 +359,45 @@ export class GameController {
     this.trackId = entry.id; Store.set('apex.lastTrack', this.trackId);
     this._populateTracks(); this._buildEnvironment(this.track.bounds);
     this.entry = entry; this._cams = null;
+    this._resolveWeather();
     // campaign circuits race over their set distance so medals mean the same for everyone
     this.laps = !this.track.closed ? 1 : entry.campaign ? (this.track.def.laps || 3) : Store.get('apex.laps.' + this.trackId, this.track.def.laps || 3);
     this._syncButtons(); this._loadRecords();
     this.restart(countdown);
   }
+  // Weather: clear, rain, or random (about one load in three is wet)
+  _resolveWeather() {
+    const rain = this.weather === 'rain' || (this.weather === 'random' && Math.random() < 0.33);
+    if (rain !== this.rain) { this.rain = rain; applyTod(this, this.todKey); this._applyFloods(); }
+    this.physics.wet = rain; this.audio.setRain(rain && this.state !== 'intro');
+  }
+  _buildPlayerCar() {
+    const c = this.carCfg, old = this.car;
+    if (!CAR_CLASSES[c.cls] || !this.carUnlocked(c.cls)) c.cls = 'stadium';
+    this.car = buildCar(this.A, false, 0, c); this.scene.add(this.car.root);
+    this.car.root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    for (const l of this.headlights) this.car.root.add(l, l.target);
+    if (old) { this.car.root.position.copy(old.root.position); this.car.root.quaternion.copy(old.root.quaternion); this.scene.remove(old.root); this.car.lampMat.emissiveIntensity = old.lampMat.emissiveIntensity; }
+    if (this.state !== 'running' && this.state !== 'paused') this.physics.setClass(c.cls);
+  }
+  // Cars unlock with campaign medals (Rally 5, Snow 10)
+  carUnlocked(k) { const need = (CAR_CLASSES[k] || {}).unlock || 0; return need === 0 || !this.menus || this.menus.campaignState().medals >= need; }
+  setCar(patch) {
+    Object.assign(this.carCfg, patch); Store.set('apex.car', this.carCfg); this._buildPlayerCar();
+    if (patch.cls && (this.state === 'running' || this.state === 'paused')) this._msg('New car from the next run', 1.6);
+    this._carUI();
+  }
+  // the PB ghost is drawn in the class it was set with
+  _ghostClass(cls) {
+    cls = CAR_CLASSES[cls] ? cls : 'stadium'; if (this.ghostCar.cls === cls) return;
+    const v = this.ghostCar.root.visible; this.scene.remove(this.ghostCar.root);
+    this.ghostCar = buildCar(this.A, true, 0x40e8ff, { cls }); this.ghostCar.cls = cls; this.ghostCar.root.visible = v; this.scene.add(this.ghostCar.root);
+  }
   _pbKey() { return 'apex.pb.' + this.trackId + (this.track.closed ? '.L' + this.laps : ''); }
   _loadRecords() {
     this.pb = Store.get(this._pbKey(), null);
     if (this.pb && !(this.pb.time > 0)) this.pb = null;
-    this.ghost.setPlayback(this.pb && this.pb.ghost);
+    this.ghost.setPlayback(this.pb && this.pb.ghost); this._ghostClass(this.pb && this.pb.car);
     this.rival = Store.get(`apex.rival.${this.trackId}.L${this.track.closed ? this.laps : 1}`, null);
     this.rivalRec.setPlayback(this.rival && this.rival.frames);
     this.medals = this._medalsFor(this.entry);
@@ -553,6 +585,7 @@ export class GameController {
 
   /* ---------- race flow ---------- */
   restart(countdown) {
+    this.physics.setClass(this.carCfg.cls); this.physics.wet = !!this.rain;
     if (this.menus) { this.menus.closePause(); this.menus.hide(); } this.audio.duckMusic && this.audio.duckMusic(1);
     if (this._booted) { this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); } // any real (re)start leaves the splash
     if (this.state === 'replay') this.$('replayBar').classList.add('hidden');
@@ -678,9 +711,9 @@ export class GameController {
     else { $('ftDelta').textContent = ''; }
     $('ftTitle').textContent = isPB ? (old ? 'NEW PERSONAL BEST' : 'FIRST FINISH · PB SET') : 'FINISH';
     if (isPB) {
-      this.pb = { time: t, splits: this.splits.slice(), ghost: this.ghost.frames.slice(), date: Date.now() };
+      this.pb = { time: t, splits: this.splits.slice(), ghost: this.ghost.frames.slice(), date: Date.now(), car: this.physics.clsKey };
       if (!Store.set(this._pbKey(), this.pb)) this._msg('Could not save PB (storage full)', 2.5);
-      this.ghost.setPlayback(this.pb.ghost);
+      this.ghost.setPlayback(this.pb.ghost); this._ghostClass(this.pb.car);
     }
     $('ftPb').textContent = 'Personal best ' + fmtTime(this.pb.time) + (this.touchMode ? '' : ' · press R to retry');
     const md = medalFor(t, this.medals), fm = $('ftMedal');
@@ -778,6 +811,7 @@ export class GameController {
       fx.skid(w, wp, up, side, skidding || (P.path && P.slip > 6));
       if (!onRoad) continue;
       if (P.onWater && speed > 3) { const n = this._rate('w' + w, 18 + speed * 1.5, dt); if (n) fx.emit('spray', wp.x, wp.y, wp.z, n, -P.vel.x * 0.1 + side.x * (w ? -3 : 3), 0, -P.vel.z * 0.1 + side.z * (w ? -3 : 3)); }
+      else if (this.rain && P.groundBlock && !P.onIce && speed > 12) { const n = this._rate('r' + w, speed * 0.6, dt); if (n) fx.emit('spray', wp.x, wp.y, wp.z, n, -P.vel.x * 0.25, 1, -P.vel.z * 0.25); }
       else if (P.onDirt && speed > 4) { const n = this._rate('d' + w, 10 + speed * 1.2, dt); if (n) fx.emit('dust', wp.x, wp.y, wp.z, n, -P.vel.x * 0.15, 0, -P.vel.z * 0.15); }
       else if (!P.groundBlock && speed > 5 && this.track.theme.ground === 'grass') { const n = this._rate('g' + w, 6 + speed * 0.8, dt); if (n) fx.emit('grass', wp.x, wp.y, wp.z, n); }
       if (skidding) { const n = this._rate('s' + w, 14 + P.slip * 3, dt); if (n) fx.emit('smoke', wp.x, wp.y + 0.1, wp.z, n); }
@@ -812,6 +846,10 @@ export class GameController {
     tog('btnHaptics', () => { this.hapticsOn = !this.hapticsOn; Store.set('apex.haptics', this.hapticsOn); this.haptic(30); });
     tog('btnGap', () => { this.gapOn = !this.gapOn; Store.set('apex.gap', this.gapOn); });
     tog('btnFps', () => { this.fpsOn = !this.fpsOn; Store.set('apex.fps', this.fpsOn); $('fps').classList.toggle('hidden', !this.fpsOn); });
+    $('carCls').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); if (b.classList.contains('locked')) { this._msg(`Unlock with ${CAR_CLASSES[b.dataset.k].unlock} campaign medals`, 1.8); return; } this.setCar({ cls: b.dataset.k }); });
+    $('livSw').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); this.setCar({ livery: b.dataset.id }); });
+    $('numDn').addEventListener('click', e => { e.stopPropagation(); this.setCar({ num: ((this.carCfg.num + 97) % 99) + 1 }); });
+    $('numUp').addEventListener('click', e => { e.stopPropagation(); this.setCar({ num: (this.carCfg.num % 99) + 1 }); });
     $('tiltSens').value = I.tilt.sens;
     $('tiltSens').addEventListener('input', e => { I.tilt.sens = +e.target.value; Store.set('apex.tiltSens', I.tilt.sens); this._syncSettings(); });
     for (const [id, k] of [['volMaster', 'master'], ['volMusic', 'music'], ['volSfx', 'sfx']]) {
@@ -819,10 +857,18 @@ export class GameController {
       $(id).addEventListener('input', e => { A.setVolume(k, e.target.value / 100); this._syncSettings(); });
     }
     $('gfxPreset').addEventListener('click', e => { const b = e.target.closest('button'); if (b) this.setPreset(b.dataset.v); });
+    $('wxSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; this.weather = b.dataset.v; Store.set('apex.weather', this.weather); this._resolveWeather(); if (this.state === 'running' || this.state === 'paused') this._msg('Grip changes from the next run', 1.6); this._syncSettings(); });
     $('todSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; this.todKey = b.dataset.v; Store.set('apex.tod', this.todKey); applyTod(this, this.todKey); this._applyFloods(); this._syncSettings(); });
     this.gapOn = Store.get('apex.gap', true) !== false; this.hapticsOn = Store.get('apex.haptics', true) !== false; this.fpsOn = !!Store.get('apex.fps', false); $('fps').classList.toggle('hidden', !this.fpsOn);
     this.gfx = Store.get('apex.gfx', 'balanced'); this._applyPresetRes();
     this._syncSettings();
+  }
+  _carUI() {
+    const $ = this.$, c = this.carCfg, hex = n => '#' + n.toString(16).padStart(6, '0');
+    $('carCls').innerHTML = CAR_KEYS.map(k => { const C = CAR_CLASSES[k], ok = this.carUnlocked(k);
+      return `<button type="button" class="${k === c.cls ? 'on' : ''}${ok ? '' : ' locked'}" data-k="${k}"><b>${C.label}${ok ? '' : ' 🔒'}</b><small>${ok ? C.blurb : `Unlocks with ${C.unlock} campaign medals`}</small></button>`; }).join('');
+    $('livSw').innerHTML = LIVERIES.map(l => `<button type="button" title="${l.label}" data-id="${l.id}" class="${l.id === c.livery ? 'on' : ''}" style="--p:${hex(l.p)};--s:${hex(l.s)};--a:${hex(l.a)}"><i></i></button>`).join('');
+    $('numV').textContent = c.num;
   }
   _setTab(t) {
     this.$('setTabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
@@ -836,7 +882,9 @@ export class GameController {
     $('volMasterV').textContent = Math.round(A.vol.master * 100) + '%'; $('volMusicV').textContent = Math.round(A.vol.music * 100) + '%'; $('volSfxV').textContent = Math.round(A.vol.sfx * 100) + '%';
     $('gfxPreset').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === this.gfx));
     $('todSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === this.todKey));
+    $('wxSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === this.weather));
     document.body.classList.toggle('tilting', I.tilt.on);
+    this._carUI();
   }
   // Presets: resolution budget, shadow map size, shadows and effects in one tap (individual toggles still work after).
   setPreset(p) {
@@ -944,7 +992,7 @@ export class GameController {
     // keep the shadow camera centred on the car
     if (this.shadowsOn) { this.sun.target.position.copy(_pos); this.sun.position.copy(_pos).addScaledVector(this.sunDir, 200); }
     if (replay) this._replayCamera(dt); else this._camera(dt);
-    this.fx.applyShake(this.camera, dt);
+    this.fx.applyShake(this.camera, dt); this.rainFx.update(dt, this.camera);
     this.A.T.turbo.offset.y = (this.A.T.turbo.offset.y - dt * 2.6) % 1;
     this.sky.material.uniforms.time.value += dt;
     this.A.T.seaN.offset.x = (this.A.T.seaN.offset.x + dt * 0.004) % 1; this.A.T.seaN.offset.y = (this.A.T.seaN.offset.y + dt * 0.0025) % 1;

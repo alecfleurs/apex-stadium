@@ -286,3 +286,14 @@ body.paused #touch,body.paused #tl{opacity:.2;pointer-events:none}
 .cpg-lab small{white-space:nowrap;font-size:10px}
 @media (max-height:460px){.cpg-t{min-height:44px;padding:4px 8px}.cpg-t .n{font-size:14px}.cpg-lab{padding:4px 8px}.cpg-tier{margin-bottom:5px;gap:6px}}
 #gap b{top:16px}
+
+/* v1.9 car picker */
+.carcls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.carcls button{border-radius:12px;border:1px solid var(--br);background:rgba(255,255,255,.05);color:#fff;text-align:left;padding:8px 10px;cursor:pointer;display:flex;flex-direction:column;gap:3px}
+.carcls button b{font:800 14px system-ui}.carcls button small{font:500 11px/1.25 system-ui;opacity:.75}
+.carcls button.on{border-color:var(--acc);background:rgba(41,211,255,.14)}.carcls button.locked{opacity:.5}
+.livsw{display:flex;flex-wrap:wrap;gap:8px}
+.livsw button{width:40px;height:40px;border-radius:50%;border:2px solid transparent;padding:3px;background:none;cursor:pointer}
+.livsw button i{display:block;width:100%;height:100%;border-radius:50%;background:conic-gradient(var(--p) 0 50%,var(--s) 0 80%,var(--a) 0)}
+.livsw button.on{border-color:#fff}
+.numrow{display:flex;align-items:center;gap:12px}.numrow b{font:900 italic 22px var(--mono);min-width:42px;text-align:center}

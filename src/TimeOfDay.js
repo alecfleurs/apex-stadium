@@ -18,8 +18,17 @@ export function resolveTod(key, date = new Date()) {
 
 const hexVec = h => { const n = parseInt(h.slice(1), 16); return new THREE.Vector3((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
 
+/* Rain: grey the sky toward an overcast tone (darker at sunset and night), hide stars and sun glow,
+   dim the sun, pull the fog in and switch on the lights. */
+function overcast(T, name) {
+  const k = { day: 1, sunset: 0.62, night: 0.22 }[name], mix = (h, grey) => '#' + new THREE.Color(h).lerp(new THREE.Color(grey).multiplyScalar(k), 0.75).getHexString();
+  return { ...T, top: mix(T.top, 0x5d6672), hor: mix(T.hor, 0x9aa3ad), bot: mix(T.bot, 0x7f8892), cloud: T.cloud.map(c => c * 0.55), stars: 0, glow: T.glow * 0.15,
+    sunI: T.sunI * 0.35, hemiI: T.hemiI * 0.85, fog: [T.fog[0] * 0.45, T.fog[1] * 0.5], lights: Math.max(T.lights, 0.4), windows: Math.max(T.windows, 0.25), hills: T.hills * 0.8 };
+}
 export function applyTod(game, key) {
-  const name = resolveTod(key), T = TODS[name], s = game.scene, u = game.sky.material.uniforms;
+  const name = resolveTod(key), s = game.scene, u = game.sky.material.uniforms;
+  let T = TODS[name];
+  if (game.rain) T = overcast(T, name);
   game.todName = name;
   u.top.value.copy(hexVec(T.top)); u.hor.value.copy(hexVec(T.hor)); u.bot.value.copy(hexVec(T.bot));
   u.cloud.value.set(...T.cloud); u.stars.value = T.stars; u.glow.value = T.glow;
@@ -35,6 +44,11 @@ export function applyTod(game, key) {
   (game.floods || []).forEach(l => { l.intensity = 2.2 * T.lights; l.visible = T.lights > 0.01; });
   (game.floodLamps || []).forEach(m => { m.material.color.setScalar(0.6 + 0.4 * T.lights); });
   const M = game.A.M; M.building.emissiveIntensity = 1.1 * T.windows;
+  // wet asphalt: darker, glossier, more reflective
+  if (!game._dry) game._dry = { r: M.road.roughness, e: M.road.envMapIntensity, c: M.road.color.clone(), cr: M.curb.roughness };
+  const D = game._dry, wet = !!game.rain;
+  M.road.roughness = wet ? 0.28 : D.r; M.road.envMapIntensity = wet ? 1.0 : D.e; M.road.color.copy(D.c).multiplyScalar(wet ? 0.72 : 1); M.curb.roughness = wet ? 0.3 : D.cr;
+  if (game.rainFx) game.rainFx.set(wet, name !== 'day');
   // re-bake image-based lighting from the new sky
   game.envGround.material.color.setHex(T.env);
   const old = s.environment, pm = new THREE.PMREMGenerator(game.renderer);

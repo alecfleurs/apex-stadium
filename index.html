@@ -66,6 +66,7 @@
   </section>
   <section class="sset hidden" data-s="graphics">
     <label class="flabel">Quality</label><div class="segs" id="gfxPreset"><button type="button" data-v="performance">Performance</button><button type="button" data-v="balanced">Balanced</button><button type="button" data-v="quality">Quality</button></div>
+    <label class="flabel">Weather</label><div class="segs" id="wxSeg"><button type="button" data-v="clear">Clear</button><button type="button" data-v="rain">Rain</button><button type="button" data-v="random">Random</button></div>
     <label class="flabel">Time of day</label><div class="segs" id="todSeg"><button type="button" data-v="auto">Auto</button><button type="button" data-v="day">Day</button><button type="button" data-v="sunset">Sunset</button><button type="button" data-v="night">Night</button></div>
     <div class="dgrid" style="margin-top:14px">
       <button class="dbtn" id="btnShadows"><i></i><span>Shadows</span></button>
@@ -73,7 +74,7 @@
       <button class="dbtn" id="btnFps"><i>⏱</i><span>Show FPS</span></button>
       <button class="dbtn" id="btnGap"><i>±</i><span>Live gap to PB</span></button>
     </div>
-    <p class="note">Auto follows your clock: day, sunset around 6 and 18 h, night after dark.</p>
+    <p class="note">Auto follows your clock: day, sunset around 6 and 18 h, night after dark. In rain, asphalt grips about 20% less, so medals get harder.</p>
   </section>
   <section class="sset hidden" data-s="audio">
     <div class="trow"><label>Master volume<span id="volMasterV"></span></label><input type="range" id="volMaster" min="0" max="100" step="1"></div>
@@ -81,7 +82,10 @@
     <div class="trow"><label>Effects<span id="volSfxV"></span></label><input type="range" id="volSfx" min="0" max="100" step="1"></div>
   </section>
   <section class="sset hidden" data-s="car">
-    <div class="dh"><b>Car tuning</b><button class="pill" id="tuneReset">Defaults</button></div>
+    <label class="flabel">Car</label><div id="carCls" class="carcls"></div>
+    <label class="flabel">Livery</label><div id="livSw" class="livsw"></div>
+    <label class="flabel">Race number</label><div class="numrow"><button type="button" class="pill" id="numDn">−</button><b id="numV">7</b><button type="button" class="pill" id="numUp">+</button></div>
+    <div class="dh" style="margin-top:14px"><b>Car tuning</b><button class="pill" id="tuneReset">Defaults</button></div>
     <div id="tuneList"></div>
     <p class="note">Changes apply instantly and are saved on this device. Medal times come from a cautious robot driver on default tuning.</p>
   </section>

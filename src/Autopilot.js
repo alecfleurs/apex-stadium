@@ -10,7 +10,7 @@ const CURVE_SPEED = [0, 23, 36, 46, 55];
 export function runAutopilot(def, opts = {}) {
   const maxTime = opts.maxTime || 240;
   const track = def instanceof TrackBuilder ? def : new TrackBuilder(null, null).load(def, { build: false });
-  const P = new PhysicsEngine(track, { ...DEFAULT_TUNING, ...(opts.tuning || {}) });
+  const P = new PhysicsEngine(track, { ...DEFAULT_TUNING, ...(opts.tuning || {}) }, opts.carClass); P.wet = !!opts.wet;
   const sp = track.spawn(); P.reset(sp.pos, sp.yaw);
   const blocks = track.blocks;
   const laps = track.closed ? Math.max(1, opts.laps || 1) : 1;
