@@ -22,7 +22,7 @@ export function dailyInfo(date = new Date()) {
 }
 
 /* ===================== Tutorial ===================== */
-export const TUTORIAL_DEF = compileTokens('Tutorial', 'ST S S S S R2 S S C S S U v L L L R2 S Sd Sd Sd S S F S S');
+export const TUTORIAL_DEF = compileTokens('Tutorial', 'ST S S S S R2 S S C S S U v L L L L2 S Sd Sd Sd S S F S S');
 const STEPS = [
   { text: 'Hold <b>GAS</b> (W / ↑) to accelerate.', done: g => g.physics.vel.length() > 16 },
   { text: 'Steer with <b>◀ ▶</b> (A / D) through the corner. The banked turn helps you round.', done: g => g._tutBlock() >= 6 },

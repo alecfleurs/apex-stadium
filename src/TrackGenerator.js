@@ -80,11 +80,13 @@ function pickWeighted(rng, entries) {
 }
 
 /* Candidate pieces for the current state, in random weighted order. */
-function candidates(rng, st, diff, prev, sinceCurve, gaps) {
+function candidates(rng, st, diff, prev, sinceCurve, gaps, bal = 0) {
   const W = diff.w, opts = [];
   const turnBias = 1 + Math.max(0, sinceCurve - 3) / 2; // long straights increasingly want to turn
   const curveSize = () => pickWeighted(rng, diff.sizes);
-  const side = () => (rng() < 0.5 ? 'R' : 'L');
+  // bal = right turns minus left turns so far: lean toward the other side so tracks stay balanced
+  const pR = Math.min(0.85, Math.max(0.15, 0.5 - 0.17 * bal));
+  const side = () => (rng() < pR ? 'R' : 'L');
   opts.push(['run', W.run, () => Array(1 + Math.floor(rng() * 3)).fill('S')]);
   if (prev !== 'curve') opts.push(['curve', W.curve * turnBias, () => { const n = curveSize(); return [side() + n, 'S']; }]);
   else opts.push(['curve', W.curve * 0.5, () => { const n = curveSize(); return [side() + n, 'S']; }]);
@@ -160,7 +162,8 @@ function layout(rng, diff, len, circuit, gaps) {
   const bodyLen = circuit ? Math.round(len.blocks * 0.55) : len.blocks;
   const sinceCurve = () => { let n = 0; for (let i = blocks.length - 1; i >= 0 && !/^(curve|wallride)/.test(blocks[i].type); i--) n++; return n; };
   const minCurves = Math.floor(len.blocks / 9);
-  const frame = (st, prev) => ({ st, opts: candidates(rng, st, diff, prev, sinceCurve(), gaps), placed: null });
+  const balance = () => { let b = 0; for (const x of blocks) { if (/^(curve|wallride)_right/.test(x.type)) b++; else if (/^(curve|wallride)_left/.test(x.type)) b--; } return b; };
+  const frame = (st, prev) => ({ st, opts: candidates(rng, st, diff, prev, sinceCurve(), gaps, balance()), placed: null });
   const stack = [frame(start.st, 'run')];
   let budget = 5000;
   // Depth-first: each frame tries its options in order; a dead end pops back and the parent tries its next option.
