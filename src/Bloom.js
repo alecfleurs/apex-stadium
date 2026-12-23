@@ -12,7 +12,9 @@ export class Bloom {
     this.r = renderer; this.scene = scene; this.camera = camera; this.on = false; this.c = null;
   }
   _make() {
-    const r = this.r, c = this.c = new EffectComposer(r);
+    const r = this.r, s0 = r.getDrawingBufferSize(new THREE.Vector2());
+    // multisampled HDR target keeps the edges antialiased (the canvas MSAA is bypassed by the composer)
+    const c = this.c = new EffectComposer(r, new THREE.WebGLRenderTarget(s0.x, s0.y, { type: THREE.HalfFloatType, samples: 4 }));
     c.addPass(new RenderPass(this.scene, this.camera));
     const s = r.getSize(new THREE.Vector2());
     this.pass = new UnrealBloomPass(new THREE.Vector2(s.x / 2, s.y / 2), 0.6, 0.45, 0.92);

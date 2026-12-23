@@ -136,11 +136,20 @@ export function createAssets(renderer) {
     g.fillStyle = '#e8c547'; g.fillRect(0, 0, w, 6); g.fillStyle = '#2b2f33'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 8, 6);
     g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 2; for (let y = 32; y < h; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
   });
-  T.street = tex(256, 256, (g, w, h) => {
-    g.fillStyle = '#3a3d42'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 4000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.08)'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
-    g.fillStyle = '#cfcfc8'; g.fillRect(0, 0, w, 10); g.fillRect(0, 0, 10, h);
-    g.fillStyle = '#e8d25a'; for (let x = 20; x < w; x += 40) g.fillRect(x, 125, 20, 4); for (let y = 20; y < h; y += 40) g.fillRect(125, y, 4, 20);
+  // One city block (104 m): concrete lots with a 26 m street cross through the middle, kerbs, pavement,
+  // lane dashes, zebra crossings. The ground plane offsets it so the streets line up with the building grid.
+  T.street = tex(512, 512, (g, w, h) => {
+    g.fillStyle = '#5a5e64'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 6000; i++) { g.fillStyle = rnd() < .5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.07)'; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+    const s0 = w * 0.375, s1 = w * 0.625, pv = w * 0.03;
+    g.fillStyle = '#8d9096'; g.fillRect(s0 - pv, 0, s1 - s0 + 2 * pv, h); g.fillRect(0, s0 - pv, w, s1 - s0 + 2 * pv); // pavements
+    g.fillStyle = '#34373c'; g.fillRect(s0, 0, s1 - s0, h); g.fillRect(0, s0, w, s1 - s0);                         // asphalt
+    for (let i = 0; i < 2500; i++) { g.fillStyle = 'rgba(0,0,0,.12)'; const t = rnd() * w; if (rnd() < .5) g.fillRect(s0 + rnd() * (s1 - s0), t, 2, 2); else g.fillRect(t, s0 + rnd() * (s1 - s0), 2, 2); }
+    g.fillStyle = '#e8d25a';
+    for (let y = 0; y < h; y += 28) if (y + 14 < s0 - 30 || y > s1 + 30) g.fillRect(w / 2 - 2, y, 4, 14);
+    for (let x = 0; x < w; x += 28) if (x + 14 < s0 - 30 || x > s1 + 30) g.fillRect(x, h / 2 - 2, 14, 4);
+    g.fillStyle = '#e6e6e0';
+    for (let k = s0 + 6; k < s1 - 6; k += 12) { g.fillRect(k, s0 - 26, 7, 20); g.fillRect(k, s1 + 6, 7, 20); g.fillRect(s0 - 26, k, 20, 7); g.fillRect(s1 + 6, k, 20, 7); }
   });
   const po = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 };
   const std = o => new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, envMapIntensity: 0.35, ...o });

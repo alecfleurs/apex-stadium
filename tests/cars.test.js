@@ -59,3 +59,20 @@ describe('landing assist', () => {
     expect(a.slip).toBeLessThan(b.slip * 0.5);
   });
 });
+
+import { TYRE } from '../src/constants.js';
+describe('tyre model', () => {
+  const long = 'ST ' + Array(60).fill('S').join(' ');
+  const run = (steerFrames, steer = 1) => {
+    const tr = track(long), P = new PhysicsEngine(tr, { ...DEFAULT_TUNING }), sp = tr.spawn(); P.reset(sp.pos, sp.yaw);
+    let maxLat = 0;
+    for (let i = 0; i < 300 + steerFrames; i++) { P.step({ throttle: true, brake: false, steer: i >= 300 ? steer : 0 }, DT); if (i >= 300) maxLat = Math.max(maxLat, P.latA || 0); }
+    return { vf: P.vf, maxLat };
+  };
+  it('never pulls more sideways force than the tyre limit', () => {
+    expect(run(18).maxLat).toBeLessThanOrEqual(TYRE.mu * 1.75 + 1e-6);
+  });
+  it('cornering hard scrubs speed compared with driving straight', () => {
+    expect(run(18).vf).toBeLessThan(run(18, 0).vf - 0.5);
+  });
+});

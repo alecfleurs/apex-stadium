@@ -30,6 +30,8 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - **Replay controls**: pause, scrub along a timeline, 0.25×-2× speed, and three cameras (TV trackside, chase, free orbit with drag and pinch). Keys: Space pause, ← → jump 2 s, C camera
 - **Bloom glow** (Graphics, on by default with the Quality preset): lamps, headlights, lit windows and boost/effect pads glow, stronger at night
 - **Landing assist** (Controls, on by default): in the air the nose lines up with the direction of travel and the car drifts gently toward the middle of a straight below
+- **Handling**: tyres have a sideways grip limit, so taking a corner too fast makes the car slide wide; turning keeps the car's energy but never adds speed, and sliding scrubs speed off; steering winds on more slowly at high speed and self-centres; hard landings cost a little speed. The body pitches under power and braking, rolls in corners and bounces on landings (visual only)
+- **City and skyline**: rooftop streets line up with the building grid (pavements, lane markings, crossings); distant towers have procedural windows that light up at night
 - **Live gap to your PB**: a bar under the timer shows how far ahead or behind your best run you are, updated as you drive, alongside the split at every checkpoint
 - **Daily challenge**: one seeded track per day (difficulty, theme and sprint/circuit rotate), personal history and streak
 - **Tutorial**: 7 interactive steps on a practice track

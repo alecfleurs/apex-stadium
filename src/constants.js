@@ -71,3 +71,7 @@ export const ICON = {
   touch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M7 10v4M5 12h4"/><circle cx="16" cy="11" r="1" fill="currentColor"/><circle cx="18" cy="13.5" r="1" fill="currentColor"/></svg>'
 };
 
+
+/* Tyre model: lateral force limit (m/s², scaled by downforce, surface grip and rain), the share of sideways
+   kinetic energy that turns into forward speed as the car straightens, and drag while sliding (per m/s sideways). */
+export const TYRE = { mu: 48, carry: 0.9, carryDrift: 0.75, slideDrag: 0.9 };

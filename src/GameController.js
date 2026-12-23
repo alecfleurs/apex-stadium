@@ -127,10 +127,31 @@ export class GameController {
     const gg = new THREE.PlaneGeometry(7000, 7000); gg.rotateX(-Math.PI / 2);
     this.A.T.grass.repeat.set(175, 175);
     const ground = this.ground = new THREE.Mesh(gg, this.A.M.grass); ground.position.y = GROUND_Y; ground.receiveShadow = true; s.add(ground);
-    this.A.T.street.repeat.set(7000 / 40, 7000 / 40);
+    // street texture: one 104 m city block per tile, street centred on x = 0 / z = 0 like the building grid
+    { const T = this.A.T.street, k = 7000 / 104; T.repeat.set(k, k); const f = (3500 / 104) % 1; T.offset.set(0.5 - f, 0.5 - f); }
     const rnd = mulberry32(99), n = 170;
     const bg = new THREE.BoxGeometry(1, 1, 1); bg.translate(0, 0.5, 0);
-    const im = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2, envMapIntensity: 0.8 }), n), m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const skyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.2, envMapIntensity: 0.8 });
+    // procedural windows in world space (antialiased with fwidth, so they fade to an even tone far away); lit at night
+    this.skyLit = { value: 0 };
+    skyMat.onBeforeCompile = sh => {
+      sh.uniforms.uLit = this.skyLit;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nmat4 im4 = modelMatrix * instanceMatrix; vWP = (im4 * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(im4) * objectNormal);');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN; uniform float uLit;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float side = step(abs(vWN.y), 0.5);
+          vec3 t = normalize(vec3(-vWN.z, 0.0, vWN.x));
+          vec2 c = vec2(dot(vWP, t) / 4.0, vWP.y / 3.8);
+          vec2 f = fract(c), fw = fwidth(c);
+          float aa = clamp(1.0 - max(fw.x, fw.y) * 2.0, 0.0, 1.0);
+          float win = smoothstep(0.15, 0.2, f.x) * smoothstep(0.85, 0.8, f.x) * smoothstep(0.22, 0.27, f.y) * smoothstep(0.88, 0.83, f.y);
+          win = mix(0.42, win, aa) * side;
+          diffuseColor.rgb *= 1.0 - 0.38 * win;
+          float hsh = fract(sin(dot(floor(c), vec2(12.9898, 78.233))) * 43758.5453);
+          totalEmissiveRadiance += win * mix(0.3, step(0.7, hsh), aa) * uLit * vec3(1.0, 0.82, 0.52);`);
+    };
+    const im = new THREE.InstancedMesh(bg, skyMat, n), m4 = new THREE.Matrix4(), col = new THREE.Color();
     const tints = [0x9fb4c9, 0x8aa0b8, 0xb7c3cf, 0x7f93a8, 0xc9d3dc, 0x93a9a6];
     for (let i = 0; i < n; i++) {
       const a = rnd() * Math.PI * 2, rad = 620 + rnd() * 560, w = 22 + rnd() * 50, h = 30 + Math.pow(rnd(), 2) * 260;
@@ -1021,6 +1042,7 @@ export class GameController {
     const car = this.car; car.root.position.copy(_pos); car.root.quaternion.copy(_quat);
     for (const w of car.wheels) { w.mesh.rotation.x = replay ? this.rp.spin : P.wheelSpin; if (w.front) w.pivot.rotation.y = replay ? 0 : -P.steerS * 0.42; }
     car.brakeMat.emissiveIntensity = !replay && P.braking ? 2.6 : 0.22;
+    this._suspension(dt, replay);
     const g = this.track.query(_pos.x, _pos.z, _pos.y + 0.3, 0.3);
     if (g) {
       const hgt = Math.max(0, _pos.y - g.h);
@@ -1078,6 +1100,29 @@ export class GameController {
     if (replay) this.audio.update(speed / T.maxSpeed, speed > 5 ? 1 : 0, 0, true, true);
     else this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && !P.engineOff && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
     this.bloom.render();
+  }
+  /* Visual suspension: the body pitches under acceleration and braking, rolls in corners and bounces on
+     landings (spring-damper per axis). The wheels stay planted; physics is unaffected. */
+  _suspension(dt, replay) {
+    const car = this.car, s = this._susp || (this._susp = { p: 0, pv: 0, r: 0, rv: 0, h: 0, hv: 0, vf: 0, yaw: 0, al: 0, lat: 0 });
+    if (dt <= 0) return; dt = Math.min(dt, 0.1);
+    const P = this.physics;
+    let along = 0, lat = 0;
+    if (!replay && P.grounded && !P.path) {
+      along = (P.vf - s.vf) / dt; let dy = P.yaw - s.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); lat = P.vf * dy / dt;
+      if (P.events.land > 1) s.hv -= Math.min(P.events.land, 25) * 0.05;
+    }
+    s.vf = P.vf; s.yaw = P.yaw;
+    const k = 1 - Math.exp(-12 * dt); s.al += (clamp(along, -60, 40) - s.al) * k; s.lat += (clamp(lat, -90, 90) - s.lat) * k;
+    // semi-implicit Euler in small substeps: stable at any frame rate
+    const spring = (x, v, target, w, z) => { for (let n = Math.min(12, Math.ceil(dt / 0.008)), h = dt / n; n > 0; n--) { v += (w * w * (target - x) - 2 * z * w * v) * h; x += v * h; } return [x, v]; };
+    [s.p, s.pv] = spring(s.p, s.pv, clamp(-s.al * 0.0011, -0.045, 0.06), 14, 0.55); // nose dips under braking, lifts under power
+    [s.r, s.rv] = spring(s.r, s.rv, clamp(s.lat * 0.0007, -0.05, 0.05), 13, 0.5);   // lean out of the corner
+    [s.h, s.hv] = spring(s.h, s.hv, 0, 16, 0.42);                                    // landing bounce
+    if (!Number.isFinite(s.p + s.r + s.h)) { s.p = s.pv = s.r = s.rv = s.h = s.hv = 0; }
+    s.p = clamp(s.p, -0.08, 0.1); s.r = clamp(s.r, -0.09, 0.09);
+    s.h = clamp(s.h, -0.12, 0.08);
+    car.body.rotation.x = s.p; car.body.rotation.z = s.r; car.body.position.y = car.lift + s.h;
   }
   // Onboard view from the driver's helmet: locked to the car's full orientation (pitch, roll, loops).
   _cockpit(dt) {

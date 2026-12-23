@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAR_HALF, HALF_W, UP, PAD_TYPES, SLOWMO, clamp } from './constants.js';
+import { CAR_HALF, HALF_W, UP, PAD_TYPES, SLOWMO, TYRE, clamp } from './constants.js';
 import { CAR_CLASSES } from './Cars.js';
 
 /* ===================== PhysicsEngine ===================== */
@@ -29,8 +29,10 @@ export class PhysicsEngine {
     const ev = this.events; ev.boost = false; ev.wall = 0; ev.land = 0; ev.fall = false; ev.effect = null;
     if (this.slowT > 0) { this.slowT = Math.max(0, this.slowT - dt); dt *= SLOWMO.scale; } // the world slows, the clock doesn't
     if (this.engineOff) inp = { ...inp, throttle: false };
-    const rate = this.grounded ? 6.5 : 9;
-    this.steerS += clamp(clamp(inp.steer, -1, 1) - this.steerS, -rate * dt, rate * dt);
+    // steering winds on more slowly at speed (like a real rack with speed-sensitive assistance) and self-centres quickly
+    const tgt = clamp(inp.steer, -1, 1), centring = Math.abs(tgt) < Math.abs(this.steerS) || tgt * this.steerS < 0;
+    const rate = !this.grounded ? 9 : centring ? 8 : 7 - 3.2 * Math.min(1, Math.abs(this.vf) / this.tuning.maxSpeed);
+    this.steerS += clamp(tgt - this.steerS, -rate * dt, rate * dt);
     const th = inp.throttle ? 1 : 0, br = inp.brake ? 1 : 0;
     if (this.path) { this._stepPath(th, br, dt); }
     else {
@@ -103,8 +105,15 @@ export class PhysicsEngine {
     // lateral grip
     const df = 1 + T.downforce * 0.5 * Math.min(1.5, sp / T.maxSpeed);
     const grip = (this.drifting ? T.driftGrip : T.grip) * df * Sf.grip * wetK;
-    const vlN = vl * Math.exp(-grip * dt);
-    if (sp > 2) vf += Math.sign(vf) * (Math.abs(vl) - Math.abs(vlN)) * (this.drifting ? 0.35 : 0.6);
+    // tyres pull the sideways speed out exponentially, but only up to a lateral-force limit: past it the car slides
+    let vlN = vl * Math.exp(-grip * dt);
+    const latMax = TYRE.mu * df * Sf.grip * wetK * (this.drifting ? 0.8 : 1) * dt;
+    if (Math.abs(vl - vlN) > latMax) vlN = vl - Math.sign(vl) * latMax;
+    this.latA = Math.abs(vl - vlN) / dt;
+    // turning the velocity keeps most of its energy (not more than all of it: corners never add speed);
+    // the rest is scrubbed off by the tyres, and sliding costs extra
+    if (sp > 2) vf = Math.sign(vf) * Math.sqrt(vf * vf + Math.max(0, vl * vl - vlN * vlN) * (this.drifting ? TYRE.carryDrift : TYRE.carry));
+    if (sp > 2) vf -= Math.sign(vf) * Math.min(Math.abs(vf), Math.abs(vlN) * TYRE.slideDrag * dt);
     vl = vlN;
     this.vf = vf; this.vl = vl; this.slip = Math.abs(vl);
     this.vel.copy(_f).multiplyScalar(vf).addScaledVector(_r, vl);
@@ -246,7 +255,7 @@ export class PhysicsEngine {
       const g = tr.query(p.x, p.z, this.prevPos.y, 0.35);
       if (g && p.y <= g.h) {
         const vn = this.vel.dot(g.n); p.y = g.h;
-        if (vn < 0) this.vel.addScaledVector(g.n, -vn);
+        if (vn < 0) { this.vel.addScaledVector(g.n, -vn); this.vel.multiplyScalar(1 - Math.min(0.12, Math.max(0, -vn - 6) * 0.005)); } // hard landings cost a little speed
         this.grounded = true; this.groundBlock = g.block; this.groundN.copy(g.n);
         this.events.land = Math.max(0, -vn); this.drifting = false;
       }

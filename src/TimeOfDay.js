@@ -43,7 +43,7 @@ export function applyTod(game, key) {
   game.car.lampMat.emissiveIntensity = 0.3 + 3 * T.lights;
   (game.floods || []).forEach(l => { l.intensity = 2.2 * T.lights; l.visible = T.lights > 0.01; });
   (game.floodLamps || []).forEach(m => { m.material.color.setScalar(0.6 + 0.4 * T.lights); });
-  const M = game.A.M; M.building.emissiveIntensity = 1.6 * T.windows;
+  const M = game.A.M; M.building.emissiveIntensity = 1.25 * T.windows; if (game.skyLit) game.skyLit.value = 1.4 * T.windows;
   // wet asphalt: darker, glossier, more reflective
   if (!game._dry) game._dry = { r: M.road.roughness, e: M.road.envMapIntensity, c: M.road.color.clone(), cr: M.curb.roughness };
   const D = game._dry, wet = !!game.rain;
