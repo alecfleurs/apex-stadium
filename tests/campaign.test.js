@@ -1,15 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import campaign from '../src/tracks/campaign.json';
+import campaign1 from '../src/tracks/campaign.json';
+import campaign2 from '../src/tracks/campaign2.json';
+const campaign = [...campaign1, ...campaign2];
 import { runAutopilot } from '../src/Autopilot.js';
 import { LiveGap } from '../src/LiveGap.js';
 
 describe('campaign', () => {
   it('has 25 tracks, five per tier, unique ids and names', () => {
-    expect(campaign.length).toBe(25);
-    for (let k = 0; k < 5; k++) expect(campaign.filter(t => t.tier === k).length).toBe(5);
-    expect(new Set(campaign.map(t => t.id)).size).toBe(25);
-    expect(new Set(campaign.map(t => t.def.name)).size).toBe(25);
+    expect(campaign.length).toBe(50);
+    for (const c of [campaign1, campaign2]) for (let k = 0; k < 5; k++) expect(c.filter(t => t.tier === k).length).toBe(5);
+    expect(new Set(campaign.map(t => t.id)).size).toBe(50);
+    expect(new Set(campaign.map(t => t.def.name)).size).toBe(50);
   });
   it('every track is finished by the autopilot over its set distance', () => {
     for (const t of campaign) {
@@ -17,9 +19,21 @@ describe('campaign', () => {
       expect(r.ok, t.id).toBe(true);
       expect(Math.abs(r.time - t.author), t.id).toBeLessThan(0.05);
     }
-  }, 120000);
+  }, 240000);
   it('blue tier and up use the new pieces', () => {
-    for (const t of campaign.filter(t => t.tier >= 2)) expect(t.def.blocks.some(b => b.surface === 'ice' || /engine_off|slowmo/.test(b.type)), t.id).toBe(true);
+    for (const t of campaign1.filter(t => t.tier >= 2)) expect(t.def.blocks.some(b => b.surface === 'ice' || /engine_off|slowmo/.test(b.type)), t.id).toBe(true);
+  });
+});
+
+describe('season 2 themes', () => {
+  const n = (t, f) => t.def.blocks.filter(f).length;
+  it('each tier is built around its idea', () => {
+    for (const t of campaign2) {
+      if (t.tier === 0) expect(n(t, b => b.surface === 'dirt'), t.id).toBeGreaterThanOrEqual(6);
+      if (t.tier === 1) expect(n(t, b => b.surface === 'ice'), t.id).toBeGreaterThanOrEqual(6);
+      if (t.tier === 2) expect(n(t, b => b.type === 'engine_off'), t.id).toBeGreaterThanOrEqual(2);
+      if (t.tier === 3) expect(n(t, b => /^(loop|wallride)_/.test(b.type)), t.id).toBeGreaterThanOrEqual(3);
+    }
   });
 });
 

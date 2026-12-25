@@ -15,10 +15,17 @@ export const BUILTIN_TRACKS = [
   { id: 'harbor-bridge', label: 'Harbor Bridge · Harbor circuit', def: harborBridge }
 ];
 
-/* Campaign: 25 generated-then-frozen tracks in five tiers. A tier opens with medals on 4 of the 5 tracks before it. */
+/* Campaign: generated-then-frozen tracks, 25 per season in five tiers. A tier opens with medals on 4 of the 5
+   tracks before it; each season unlocks on its own. Season 2 tiers each focus on one idea. */
 import campaign from './tracks/campaign.json';
+import campaign2 from './tracks/campaign2.json';
 export const TIERS = [
   { name: 'White', col: '#e9eef5' }, { name: 'Green', col: '#3ddc84' }, { name: 'Blue', col: '#3b8bff' }, { name: 'Red', col: '#ff4d5e' }, { name: 'Black', col: '#1b1f27' }
 ];
+export const SEASONS = [
+  { id: 1, name: 'Season 1', tiers: TIERS.map(t => t.name) },
+  { id: 2, name: 'Season 2', tiers: ['Dirt School', 'Ice Rink', 'Coast Mode', 'Loop Lab', 'Grand Tour'] }
+];
 export const UNLOCK_NEED = 4;
-export const CAMPAIGN = campaign.map((t, i) => ({ id: t.id, def: t.def, author: t.def.laps ? undefined : t.author, campaign: { tier: t.tier, n: i + 1 }, label: `${String(i + 1).padStart(2, '0')} ${t.def.name}` }));
+const camp = (list, season) => list.map((t, i) => ({ id: t.id, def: t.def, author: t.def.laps ? undefined : t.author, campaign: { season, tier: t.tier, n: i + 1 }, label: `${season > 1 ? 'S' + season + '·' : ''}${String(i + 1).padStart(2, '0')} ${t.def.name}` }));
+export const CAMPAIGN = [...camp(campaign, 1), ...camp(campaign2, 2)];

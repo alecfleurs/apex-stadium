@@ -108,6 +108,7 @@ export class PhysicsEngine {
     // tyres pull the sideways speed out exponentially, but only up to a lateral-force limit: past it the car slides
     let vlN = vl * Math.exp(-grip * dt);
     const latMax = TYRE.mu * df * Sf.grip * wetK * (this.drifting ? 0.8 : 1) * dt;
+    this.latLimit = latMax / dt;
     if (Math.abs(vl - vlN) > latMax) vlN = vl - Math.sign(vl) * latMax;
     this.latA = Math.abs(vl - vlN) / dt;
     // turning the velocity keeps most of its energy (not more than all of it: corners never add speed);

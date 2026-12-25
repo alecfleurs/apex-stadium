@@ -23,6 +23,8 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - Animated splash screen, then a **main menu**: Play, Daily challenge, Tracks (card browser by category with PB and medal), Generate, Track editor, Records & medals, Tutorial, Settings, Share game, Exit
 - **Pause menu** on the settings button (and the Android back gesture): Resume, Restart, Respawn, Edit / Share track, Settings, Main menu. Auto-pause when the app is switched away or the phone is turned upright
 - **Campaign**: 25 tracks in five tiers (White, Green, Blue, Red, Black). A tier opens once you hold medals on 4 of the 5 tracks before it; campaign circuits race a fixed lap count. The finish screen offers the next track
+- **Campaign Season 2**: 25 more tracks, each tier built around one idea: Dirt School, Ice Rink, Coast Mode (engine-off), Loop Lab, Grand Tour. Seasons unlock independently
+- **Tier runs**: drive a tier's five tracks back to back for a total time; finishing all five with medals earns a run medal (the lowest of the five)
 - **Special blocks**: ice (very little grip, long slides), engine off (no throttle until the next checkpoint or a reset pad), slow-motion (the car runs at half speed for 5 s while the clock keeps going), reset (cancels engine off, slow-motion and boosts)
 - **Three car classes**: Stadium (fastest on asphalt, the medal reference), Rally (unlocks at 5 campaign medals; grips on dirt and grass, lower top speed), Snow (unlocks at 10; studded tyres hold on ice, slower elsewhere). Each has its own bodywork; the PB ghost is drawn in the class it was set with
 - **Liveries**: ten colour schemes and a race number (1-99) shown on the sidepods and nose
@@ -32,6 +34,10 @@ Play: https://alecfleurs.github.io/apex-stadium/
 - **Landing assist** (Controls, on by default): in the air the nose lines up with the direction of travel and the car drifts gently toward the middle of a straight below
 - **Handling**: tyres have a sideways grip limit, so taking a corner too fast makes the car slide wide; turning keeps the car's energy but never adds speed, and sliding scrubs speed off; steering winds on more slowly at high speed and self-centres; hard landings cost a little speed. The body pitches under power and braking, rolls in corners and bounces on landings (visual only)
 - **City and skyline**: rooftop streets line up with the building grid (pavements, lane markings, crossings); distant towers have procedural windows that light up at night
+- **Sound**: three-layer engine with gear changes, turbo spool and blow-off, exhaust pops on lift-off, tyre squeal when the grip limit is reached, wind, gravel/ice surface noise, landing thuds; race music changes with the theme
+- **Scenery**: crowds in the stadium stands, roof clutter and blinking antenna beacons in the city, boats and gulls in the harbor
+- **Editor extras**: practice from the arrow (not saved), three camera angles, lay a piece up to 8 times in a row
+- **Gold-pace splits**: without a PB, checkpoint splits compare with gold-medal pace
 - **Live gap to your PB**: a bar under the timer shows how far ahead or behind your best run you are, updated as you drive, alongside the split at every checkpoint
 - **Daily challenge**: one seeded track per day (difficulty, theme and sprint/circuit rotate), personal history and streak
 - **Tutorial**: 7 interactive steps on a practice track
@@ -74,7 +80,7 @@ Types: `straight, curve_left, curve_right, ramp_up, ramp_down, boost, turbo, che
 | `src/Bloom.js` | optional bloom post-processing |
 | `src/Rain.js` | GPU rain streaks around the camera |
 | `src/LiveGap.js` | live time gap to the PB ghost |
-| `src/tracks/campaign.json` | the 25 frozen campaign tracks |
+| `src/tracks/campaign.json`, `campaign2.json` | the frozen campaign tracks (seasons 1 and 2) |
 | `src/Menu.js` | main menu, track browser, records, pause menu, tutorial, daily challenge |
 | `src/Music.js` | procedural soundtrack |
 | `src/TimeOfDay.js` | day / sunset / night presets |

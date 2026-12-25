@@ -222,8 +222,10 @@ function placeCheckpoints(blocks, count) {
 /* Generate a track. Deterministic for a given seed/difficulty/length. */
 export const GEN_TYPES = { sprint: { label: 'Sprint' }, circuit: { label: 'Circuit' } };
 
-export function generateTrack(seed, difficulty = 'medium', length = 'medium', type = 'sprint', theme = 'stadium') {
-  const diff = GEN_DIFFICULTIES[difficulty] || GEN_DIFFICULTIES.medium, len = GEN_LENGTHS[length] || GEN_LENGTHS.medium;
+/* opts.weights: piece weights that replace the difficulty's own (used to build themed campaign tracks) */
+export function generateTrack(seed, difficulty = 'medium', length = 'medium', type = 'sprint', theme = 'stadium', opts = {}) {
+  let diff = GEN_DIFFICULTIES[difficulty] || GEN_DIFFICULTIES.medium; const len = GEN_LENGTHS[length] || GEN_LENGTHS.medium;
+  if (opts.weights) diff = { ...diff, w: { ...diff.w, ...opts.weights } };
   const circuit = type === 'circuit';
   const gaps = theme !== 'stadium'; // over streets or water, jumps clear a real gap
   const base = seedToInt(`${seed}|${difficulty}|${length}` + (circuit ? '|circuit' : '') + (gaps ? '|' + theme : ''));

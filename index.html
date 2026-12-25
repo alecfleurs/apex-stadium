@@ -119,7 +119,7 @@
     <div class="cards" id="trCards"></div>
   </div>
   <div class="pane hidden" data-p="campaign">
-    <div class="mn-head"><button class="pill" data-go="home">‹ Back</button><b>Campaign</b><span id="cpgSum" class="mn-sum"></span></div>
+    <div class="mn-head"><button class="pill" data-go="home">‹ Back</button><b>Campaign</b><div class="segs cpg-seasons" id="cpgSeasons"></div><span id="cpgSum" class="mn-sum"></span></div>
     <div id="cpgTiers"></div>
   </div>
   <div class="pane hidden" data-p="records">
@@ -184,6 +184,7 @@
     <button class="pill hidden" id="edPaste">Paste</button>
     <button class="pill" id="edUndo">↶ Undo</button>
     <button class="pill" id="edSave">Save</button>
+    <button class="pill" id="edTestHere" title="Practice from the arrow (not saved)">▶ From here</button>
     <button class="pill acc" id="edTest">▶ Test</button>
   </div>
   <div id="edSide">
@@ -196,7 +197,9 @@
     <button class="edb" id="edErase" title="Erase mode: tap a block to delete it">⌫<b>Erase</b></button>
     <button class="edb" id="edPick" title="Pick: tap a block to continue building from its exit">⌖<b>Pick</b></button>
     <button class="edb" id="edSelect" title="Select: tap the first and last block of a segment">⬚<b>Select</b></button>
+    <button class="edb" id="edRepeat" title="Lay the next piece several times">×<b>×1</b></button>
     <button class="edb" id="edView" title="Rotate view">⟳<b>View</b></button>
+    <button class="edb" id="edTilt" title="Camera angle">◢<b>Tilt 55°</b></button>
   </div>
   <div id="edPalette"></div>
   <div id="edHint">Tap a piece to place it at the arrow (placing on the arrow's own block replaces it) · tap the map to move the arrow · drag to pan · pinch to zoom</div>

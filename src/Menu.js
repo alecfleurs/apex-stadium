@@ -1,5 +1,5 @@
 import { Store, fmtTime, hashStr } from './constants.js';
-import { BUILTIN_TRACKS, CAMPAIGN, TIERS, UNLOCK_NEED } from './tracks.js';
+import { BUILTIN_TRACKS, CAMPAIGN, TIERS, SEASONS, UNLOCK_NEED } from './tracks.js';
 import { THEMES } from './themes.js';
 import { compileTokens, generateTrack, GEN_DIFFICULTIES } from './TrackGenerator.js';
 import { medalFor, medalTimes, AUTOPILOT_VERSION } from './Autopilot.js';
@@ -58,7 +58,7 @@ export class Tutorial {
 
 /* ===================== Menus ===================== */
 const KIND_TABS = [['builtin', 'Built-in'], ['daily', 'Daily'], ['mine', 'My tracks'], ['gen', 'Generated'], ['imp', 'Imported']];
-const kindOf = t => t.id.startsWith('camp-') ? 'camp' : t.id.startsWith('daily-') ? 'daily' : t.id.startsWith('edit-') ? 'mine' : t.id.startsWith('gen-') ? 'gen' : BUILTIN_TRACKS.some(b => b.id === t.id) ? 'builtin' : 'imp';
+const kindOf = t => t.id.startsWith('camp-') || t.id.startsWith('s2-') ? 'camp' : t.id.startsWith('daily-') ? 'daily' : t.id.startsWith('edit-') ? 'mine' : t.id.startsWith('gen-') ? 'gen' : BUILTIN_TRACKS.some(b => b.id === t.id) ? 'builtin' : 'imp';
 
 export class Menus {
   constructor(game) {
@@ -82,8 +82,12 @@ export class Menus {
     $('trTabs').innerHTML = KIND_TABS.map(([k, l]) => `<button data-t="${k}">${l}</button>`).join('');
     $('trTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { this.tab = b.dataset.t; this.renderTracks(); } });
     $('trCards').addEventListener('click', e => this._cardClick(e));
-    $('cpgTiers').addEventListener('click', e => { const t = e.target.closest('.cpg-t'); if (!t || t.classList.contains('locked')) return; e.stopPropagation(); game.audio.init(); this.play(t.dataset.id); });
-    on('ftNext', () => { const n = this.nextCampaign(game.entry); if (n) { game.el.finish.classList.add('hidden'); this.play(n.id); } });
+    $('cpgTiers').addEventListener('click', e => {
+      const r = e.target.closest('.cpg-run'); if (r) { e.stopPropagation(); game.audio.init(); this.startTierRun(this.season, +r.dataset.run); return; }
+      const t = e.target.closest('.cpg-t'); if (!t || t.classList.contains('locked')) return; e.stopPropagation(); game.audio.init(); this.run = null; this.play(t.dataset.id);
+    });
+    $('cpgSeasons').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; e.stopPropagation(); Store.set('apex.cpgSeason', +b.dataset.s); this.renderCampaign(); });
+    on('ftNext', () => this.ftNext());
   }
   /* ----- navigation ----- */
   visible() { return !this.$('menu').classList.contains('hidden'); }
@@ -97,6 +101,7 @@ export class Menus {
     this.pane = pane;
   }
   showHome() {
+    this.run = null;
     const g = this.g;
     g.tutorial.active && g.tutorial.end(false);
     if (g.editor.active) g.editor.close(false);
@@ -122,8 +127,7 @@ export class Menus {
     $('mnDailyInfo').innerHTML = `${d.label} · ${GEN_DIFFICULTIES[d.diff].label} ${THEMES[d.theme].label} ${d.type === 'circuit' ? 'circuit' : 'sprint'}` +
       (best ? ` · <b>${fmtTime(best.time)}</b>` : '') + (this.streak() > 1 ? ` · 🔥 ${this.streak()} days` : '');
     $('mnFirst').classList.toggle('hidden', !!Store.get('apex.tutorialDone', false));
-    const cs = this.campaignState(), open = cs.tiers.filter(t => t.open).length;
-    $('mnCampInfo').textContent = `${cs.medals}/${CAMPAIGN.length} medals · ${TIERS[open - 1].name} open`;
+    $('mnCampInfo').textContent = `${this.allMedals()}/${CAMPAIGN.length} medals · ${SEASONS.length} seasons`;
   }
   streak() {
     const hist = Store.get('apex.daily', {}); let n = 0; const d = new Date();
@@ -192,39 +196,74 @@ export class Menus {
     this.play(id);
   }
   /* ----- campaign ----- */
-  campaignState() {
+  get season() { return Store.get('apex.cpgSeason', 1); }
+  allMedals() { return CAMPAIGN.reduce((a, t) => a + (this._pbFor(t).medal ? 1 : 0), 0); }
+  campaignState(season = this.season) {
+    const list = CAMPAIGN.filter(t => t.campaign.season === season);
     const tiers = TIERS.map(() => ({ open: false, medals: 0, golds: 0 })); let medals = 0;
-    const info = CAMPAIGN.map(t => { const i = this._pbFor(t); const s = tiers[t.campaign.tier]; if (i.medal) { s.medals++; medals++; if (i.medal === 'gold' || i.medal === 'author') s.golds++; } return i; });
+    const info = list.map(t => { const i = this._pbFor(t); const s = tiers[t.campaign.tier]; if (i.medal) { s.medals++; medals++; if (i.medal === 'gold' || i.medal === 'author') s.golds++; } return i; });
     tiers.forEach((s, k) => { s.open = k === 0 || (tiers[k - 1].open && tiers[k - 1].medals >= UNLOCK_NEED); });
-    return { tiers, info, medals };
+    return { tiers, info, medals, list };
   }
   nextCampaign(entry) {
     if (!entry || !entry.campaign) return null;
-    const n = CAMPAIGN[entry.campaign.n]; if (!n) return null;
-    return this.campaignState().tiers[n.campaign.tier].open ? n : null;
+    const { season, n } = entry.campaign, nx = CAMPAIGN.find(t => t.campaign.season === season && t.campaign.n === n + 1);
+    if (!nx) return null;
+    return this.campaignState(season).tiers[nx.campaign.tier].open ? nx : null;
   }
-  // finish screen: offer the next campaign track, and say when a tier opened
+  /* Tier run: the five tracks of a tier back to back. Retries are free, the last finish on each track counts;
+     the total is kept as a record, and finishing all five with medals earns the lowest of those medals. */
+  startTierRun(season, tier) {
+    const ids = CAMPAIGN.filter(t => t.campaign.season === season && t.campaign.tier === tier).map(t => t.id);
+    this.run = { season, tier, ids, i: 0, times: [], medals: [] };
+    this.play(ids[0]); this._runMsg();
+  }
+  _runMsg() { const r = this.run; if (r) this.g._msg(`TIER RUN ${r.i + 1}/5` + (r.i ? ` · total ${fmtTime(r.times.slice(0, r.i).reduce((a, b) => a + b, 0))}` : ''), 2.2); }
+  _runKey(r) { return `apex.tierrun.${r.season}.${r.tier}`; }
+  // finish screen: offer the next campaign track, advance a tier run, and say when a tier opened
   finishCampaign(entry, medal) {
-    const btn = this.$('ftNext'); btn.classList.add('hidden');
+    const $ = this.$, btn = $('ftNext'); btn.classList.add('hidden'); btn.textContent = 'Next track ›';
     if (!entry || !entry.campaign) return;
+    const r = this.run;
+    if (r && entry.id === r.ids[r.i]) {
+      r.times[r.i] = this.g.finalTime; r.medals[r.i] = medal || null;
+      const total = r.times.reduce((a, b) => a + b, 0);
+      if (r.i < 4) { btn.textContent = `Run: next ${r.i + 2}/5 ›`; btn.classList.remove('hidden'); $('ftLaps').innerHTML = `<span>Tier run · ${r.i + 1}/5 · total ${fmtTime(total)}</span>`; }
+      else {
+        const order = ['bronze', 'silver', 'gold', 'author'], worst = r.medals.every(Boolean) ? r.medals.reduce((a, b) => order.indexOf(b) < order.indexOf(a) ? b : a) : null;
+        const old = Store.get(this._runKey(r), null), best = !old || total < old.time;
+        if (best) Store.set(this._runKey(r), { time: total, medal: worst });
+        $('ftLaps').innerHTML = `<span class="best">Tier run complete · ${fmtTime(total)}${best ? ' · new best' : ''}${worst ? ` · ${worst.toUpperCase()} RUN` : ''}</span>`;
+        this.g._msg(best ? 'TIER RUN RECORD' : 'TIER RUN COMPLETE', 2.4); this.run = null;
+      }
+      return;
+    }
     const next = this.nextCampaign(entry);
     btn.classList.toggle('hidden', !next);
-    const cs = this.campaignState(), key = 'apex.tiersOpen', was = Store.get(key, 1), now = cs.tiers.filter(t => t.open).length;
-    if (now > was) { Store.set(key, now); this.g._msg(`${TIERS[now - 1].name.toUpperCase()} TIER UNLOCKED`, 2.6); }
+    const season = entry.campaign.season, cs = this.campaignState(season), key = 'apex.tiersOpen' + (season > 1 ? '.' + season : ''), was = Store.get(key, 1), now = cs.tiers.filter(t => t.open).length;
+    if (now > was) { Store.set(key, now); this.g._msg(`${SEASONS[season - 1].tiers[now - 1].toUpperCase()} TIER UNLOCKED`, 2.6); }
+  }
+  ftNext() {
+    const r = this.run, g = this.g;
+    if (r && g.entry && g.entry.id === r.ids[r.i]) { r.i++; g.el.finish.classList.add('hidden'); this.play(r.ids[r.i]); this._runMsg(); return; }
+    const n = this.nextCampaign(g.entry); if (n) { g.el.finish.classList.add('hidden'); this.play(n.id); }
   }
   renderCampaign() {
-    const $ = this.$, cs = this.campaignState();
-    $('cpgSum').textContent = `${cs.medals}/${CAMPAIGN.length} medals · ${cs.tiers.reduce((a, t) => a + t.golds, 0)} gold or better`;
+    const $ = this.$, season = this.season, S = SEASONS[season - 1], cs = this.campaignState(season);
+    $('cpgSeasons').innerHTML = SEASONS.map(x => `<button type="button" data-s="${x.id}" class="${x.id === season ? 'on' : ''}">${x.name}</button>`).join('');
+    $('cpgSum').textContent = `${cs.medals}/25 medals · ${cs.tiers.reduce((a, t) => a + t.golds, 0)} gold or better`;
     $('cpgTiers').innerHTML = TIERS.map((T, k) => {
       const s = cs.tiers[k], need = k ? Math.max(0, UNLOCK_NEED - cs.tiers[k - 1].medals) : 0;
-      const tiles = CAMPAIGN.filter(t => t.campaign.tier === k).map(t => {
+      const tiles = cs.list.filter(t => t.campaign.tier === k).map(t => {
         const i = cs.info[t.campaign.n - 1];
         return `<button class="cpg-t${s.open ? '' : ' locked'}${t.id === this.g.trackId ? ' cur' : ''}" data-id="${t.id}" style="--tc:${T.col}"><i class="k"></i>
           <span class="n">${String(t.campaign.n).padStart(2, '0')}</span><span class="nm">${t.def.name}</span>
           <span class="pb">${i.pb ? fmtTime(i.pb) : i.closed ? i.laps + ' laps' : 'sprint'}</span>${i.medal ? `<i class="dot m-${i.medal}"></i>` : ''}</button>`;
       }).join('');
-      const sub = s.open ? `${s.medals}/5 medals` : `🔒 ${need} more ${TIERS[k - 1].name}`;
-      return `<div class="cpg-tier"><div class="cpg-lab" style="--tc:${T.col}"><b>${T.name}</b><small>${sub}</small></div>${tiles}</div>`;
+      const runRec = Store.get(`apex.tierrun.${season}.${k}`, null);
+      const sub = s.open ? `${s.medals}/5 medals` : `🔒 ${need} more ${S.tiers[k - 1]}`;
+      const run = s.open ? `<button type="button" class="cpg-run" data-run="${k}" title="Drive all five back to back">▶ Run${runRec ? ' ' + fmtTime(runRec.time).replace(/^00:/, '') : ''}${runRec && runRec.medal ? ` <i class="dot m-${runRec.medal}"></i>` : ''}</button>` : '';
+      return `<div class="cpg-tier"><div class="cpg-lab" style="--tc:${T.col}"><b>${S.tiers[k]}</b><small>${sub}</small>${run}</div>${tiles}</div>`;
     }).join('');
   }
   /* ----- records and medals ----- */

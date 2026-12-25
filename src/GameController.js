@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Bloom } from './Bloom.js';
 import { Rain } from './Rain.js';
 import { CAR_CLASSES, CAR_KEYS, LIVERIES, DEFAULT_CAR } from './Cars.js';
@@ -185,13 +186,14 @@ export class GameController {
     if (this.env) { this.scene.remove(this.env); this.env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.userData.ownMat) { o.material.map.dispose(); o.material.dispose(); } else if (o.material && !Array.isArray(o.material) && o.material.userData.own) o.material.dispose(); }); }
     const g = this.env = new THREE.Group(), m = 48, SM = this.standMats, theme = this.track.def.theme || 'stadium', T = THEMES[theme];
     this.ground.material = this.A.M[{ grass: 'grass', street: 'street', water: 'sea' }[T.ground]]; this.ground.position.y = T.groundY;
-    this.floods = []; this.floodLamps = [];
+    this.floods = []; this.floodLamps = []; this.boats = []; this.gulls = null; this.crowdMats = []; this.beacons = null;
     if (theme !== 'stadium') { this._themeScenery(g, bd, theme); this.scene.add(g); this._applyFloods(); return; }
     const x0 = bd.minX - m, x1 = bd.maxX + m, z0 = bd.minZ - m, z1 = bd.maxZ + m, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const stand = (len, x, z, ry) => {
       const s = new THREE.Group();
       for (let i = 0; i < 5; i++) { const h = 1.4 + i * 1.7, b = new THREE.Mesh(new THREE.BoxGeometry(len, h, 4.6), [SM.conc, SM.conc, SM.seats, SM.conc, SM.conc, SM.conc]); b.position.set(0, h / 2, 2.3 + i * 4.6); s.add(b); }
       const back = new THREE.Mesh(new THREE.BoxGeometry(len, 15, 1), SM.conc); back.position.set(0, 7.5, 24); s.add(back);
+      this._crowd(s, len);
       const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.6, 26), SM.roof); roof.position.set(0, 16, 12); roof.rotation.x = -0.06; s.add(roof);
       const bt = this.A.T.board.clone(); bt.needsUpdate = true; bt.repeat.set(Math.max(1, Math.round(len / 18)), 1);
       const bm = new THREE.MeshBasicMaterial({ map: bt }); const board = new THREE.Mesh(new THREE.BoxGeometry(len, 1.5, 0.3), bm); board.position.set(0, 0.75, -1.5); board.userData.ownMat = true; s.add(board);
@@ -227,6 +229,93 @@ export class GameController {
     (this.floods || []).forEach(l => { l.intensity = 2.2 * k; l.visible = k > 0.01; });
     (this.floodLamps || []).forEach(m => m.material.color.setScalar(0.55 + 0.45 * k));
   }
+  /* Spectators: one instanced mesh per stand, a row per tier at random gaps, shirts in random colours;
+     a vertex-shader bob makes some of them jump (cheaper than animating matrices). */
+  _crowd(s, len) {
+    const rnd = mulberry32(Math.round(len * 7) + this.crowdMats.length * 13), slots = [];
+    for (let i = 0; i < 5; i++) for (let x = -len / 2 + 1; x < len / 2 - 1; x += 1.05) if (rnd() < 0.55) slots.push([x + (rnd() - 0.5) * 0.3, 1.4 + i * 1.7, 2.3 + i * 4.6 + (rnd() - 0.5) * 1.6]);
+    if (!slots.length) return;
+    const geo = new THREE.BoxGeometry(0.55, 1.15, 0.4); geo.translate(0, 0.575, 0);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff }); mat.userData.own = true;
+    const time = { value: 0 }; this.crowdMats.push(time);
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uT = time;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uT;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          float id = float(gl_InstanceID), ph = fract(sin(id * 12.9898) * 43758.5453);
+          if (ph > 0.72) transformed.y += max(0.0, sin(uT * (5.0 + ph * 3.0) + ph * 40.0)) * 0.35;`);
+    };
+    const im = new THREE.InstancedMesh(geo, mat, slots.length), m4 = new THREE.Matrix4(), c = new THREE.Color();
+    const shirts = [0xd23a3a, 0x2f6fd2, 0xf2c230, 0xf2f2f2, 0x2fa36b, 0x1a1d22, 0xff7a1a, 0x8a4fd8, 0x29d3ff];
+    slots.forEach(([x, y, z], i) => { m4.makeTranslation(x, y, z); im.setMatrixAt(i, m4); im.setColorAt(i, c.setHex(shirts[Math.floor(rnd() * shirts.length)]).multiplyScalar(0.75 + rnd() * 0.35)); });
+    s.add(im);
+  }
+  /* Roof clutter for the city: parapets, AC units, water tanks and antennas with blinking beacons on the tall
+     towers. Everything is merged into one mesh per material, so hundreds of roofs cost four draw calls. */
+  _roofDetail(g, roofs, rnd) {
+    const conc = [], ac = [], metal = [], lamps = [];
+    const put = (arr, geo, x, y, z) => { geo.translate(x, y, z); arr.push(geo); };
+    for (const [x, y, z, w, h] of roofs) {
+      const hw = w / 2;
+      put(conc, new THREE.BoxGeometry(w, 1, 0.5), x, y + 0.5, z - hw + 0.25); put(conc, new THREE.BoxGeometry(w, 1, 0.5), x, y + 0.5, z + hw - 0.25);
+      put(conc, new THREE.BoxGeometry(0.5, 1, w - 1), x - hw + 0.25, y + 0.5, z); put(conc, new THREE.BoxGeometry(0.5, 1, w - 1), x + hw - 0.25, y + 0.5, z);
+      for (let k = 0, n = 1 + Math.floor(rnd() * 3); k < n; k++) put(ac, new THREE.BoxGeometry(2.6, 1.4, 1.9), x + (rnd() - 0.5) * (w - 5), y + 0.7, z + (rnd() - 0.5) * (w - 5));
+      if (rnd() < 0.35) put(metal, new THREE.CylinderGeometry(1.4, 1.4, 2.6, 10), x + (rnd() - 0.5) * (w - 5), y + 1.3 + 1.5, z + (rnd() - 0.5) * (w - 5));
+      if (h > 65) { const ah = 8 + rnd() * 8; put(metal, new THREE.CylinderGeometry(0.15, 0.3, ah, 6), x, y + ah / 2, z); put(lamps, new THREE.SphereGeometry(0.45, 8, 6), x, y + ah + 0.3, z); }
+    }
+    const mk = (arr, mat) => { if (!arr.length) return; const m = new THREE.Mesh(mergeGeometries(arr), mat); arr.forEach(a => a.dispose()); m.castShadow = m.receiveShadow = true; mat.userData.own = true; g.add(m); };
+    mk(conc, new THREE.MeshStandardMaterial({ color: 0x8b9099, roughness: 0.9 }));
+    mk(ac, new THREE.MeshStandardMaterial({ color: 0xc8cdd3, roughness: 0.5, metalness: 0.4 }));
+    mk(metal, new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 }));
+    this.beacons = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff2020, emissiveIntensity: 1 }); mk(lamps, this.beacons);
+  }
+  /* Harbor life: small boats sailing slow loops outside the course, and gulls circling overhead. */
+  _harborLife(g, bd, gy, rnd, cols) {
+    const cx = (bd.minX + bd.maxX) / 2, cz = (bd.minZ + bd.maxZ) / 2, ex = (bd.maxX - bd.minX) / 2, ez = (bd.maxZ - bd.minZ) / 2;
+    const white = new THREE.MeshStandardMaterial({ color: 0xf2f4f6, roughness: 0.4 }), glass = new THREE.MeshStandardMaterial({ color: 0x1d2a3a, roughness: 0.1, metalness: 0.5 });
+    const wake = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false });
+    [white, glass, wake].forEach(m => { m.userData.own = true; });
+    for (let i = 0; i < 6; i++) {
+      const b = new THREE.Group(), L = 7 + rnd() * 6, hull = cols[Math.floor(rnd() * 4)];
+      const hullM = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.3, L), hull); hullM.position.y = 0.4; b.add(hullM);
+      const bow = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.6, 4), hull); bow.rotation.x = Math.PI / 2; bow.rotation.y = Math.PI / 4; bow.scale.set(1, 1, 0.65); bow.position.set(0, 0.4, L / 2 + 1.2); b.add(bow);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.5, L * 0.35), white); cab.position.set(0, 1.8, -L * 0.1); b.add(cab);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.5, L * 0.3), glass); win.position.set(0, 2.1, -L * 0.1); b.add(win);
+      const wk = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 14), wake); wk.rotation.x = -Math.PI / 2; wk.position.set(0, -0.15, -L / 2 - 7); b.add(wk);
+      b.traverse(o => { if (o.isMesh && o !== wk) o.castShadow = true; });
+      g.add(b);
+      const r = 1.15 + rnd() * 0.6;
+      this.boats.push({ g: b, cx, cz, rx: ex * r + 140 + rnd() * 120, rz: ez * r + 140 + rnd() * 120, a: rnd() * Math.PI * 2, w: (rnd() < 0.5 ? -1 : 1) * (0.012 + rnd() * 0.012), y: gy + 0.1 });
+    }
+    // gulls: a flattened V, flapping by scaling its height
+    const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.25, -1.1, 0.45, -0.1, 0, 0, -0.25, 0, 0, 0.25, 1.1, 0.45, -0.1, 0, 0, -0.25], 3)); vg.computeVertexNormals();
+    const gm = new THREE.MeshBasicMaterial({ color: 0xf4f6f8, side: THREE.DoubleSide }); gm.userData.own = true;
+    const n = 22, mesh = new THREE.InstancedMesh(vg, gm, n); mesh.frustumCulled = false; g.add(mesh);
+    this.gulls = { mesh, list: Array.from({ length: n }, () => ({ cx: cx + (rnd() - 0.5) * ex * 1.6, cz: cz + (rnd() - 0.5) * ez * 1.6, r: 25 + rnd() * 60, y: gy + 18 + rnd() * 26, a: rnd() * 6.28, w: (rnd() < 0.5 ? -1 : 1) * (0.25 + rnd() * 0.3), glide: rnd() * 3 })) };
+  }
+  // per-frame scenery motion: crowd, boats, gulls, antenna beacons
+  _animEnv(dt) {
+    const t = performance.now() / 1000;
+    for (const u of this.crowdMats || []) u.value = t;
+    for (const b of this.boats || []) {
+      b.a += b.w * dt; const x = b.cx + Math.cos(b.a) * b.rx, z = b.cz + Math.sin(b.a) * b.rz;
+      b.g.position.set(x, b.y + Math.sin(t * 1.3 + b.a * 7) * 0.12, z);
+      b.g.rotation.y = Math.atan2(-Math.sin(b.a) * b.rx * Math.sign(b.w), Math.cos(b.a) * b.rz * Math.sign(b.w)); b.g.rotation.z = Math.sin(t * 0.9 + b.a * 5) * 0.03;
+    }
+    const G = this.gulls;
+    if (G) {
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+      G.list.forEach((o, i) => {
+        o.a += o.w * dt; p.set(o.cx + Math.cos(o.a) * o.r, o.y + Math.sin(t * 0.6 + i) * 2, o.cz + Math.sin(o.a) * o.r);
+        const sw = Math.sign(o.w); e.set(0, Math.atan2(-Math.sin(o.a) * sw, Math.cos(o.a) * sw), -sw * 0.35); q.setFromEuler(e);
+        const flap = o.glide > 0 ? 0.3 : 0.25 + Math.abs(Math.sin(t * 9 + i * 1.7)) * 0.9; sc.set(1, flap, 1);
+        o.glide -= dt; if (o.glide < -2.5) o.glide = 1.5 + Math.random() * 2;
+        m4.compose(p, q, sc); G.mesh.setMatrixAt(i, m4);
+      });
+      G.mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.beacons) this.beacons.emissiveIntensity = (t % 1.6) < 0.25 ? 3 : 0.3;
+  }
   // Rooftops: a dense block of towers around the course. Harbor: container stacks, cranes and moored ships.
   _themeScenery(g, bd, theme) {
     const rnd = mulberry32(theme === 'rooftop' ? 11 : 23), M = this.A.M, gy = THEMES[theme].groundY;
@@ -234,13 +323,15 @@ export class GameController {
     const occupied = (x, z, r) => this.track.blocks.some(b => b.cells().some(([cx, cz]) => Math.abs(cx * 20 - x) < r + 12 && Math.abs(cz * 20 - z) < r + 12));
     const x0 = bd.minX - 140, x1 = bd.maxX + 140, z0 = bd.minZ - 140, z1 = bd.maxZ + 140;
     if (theme === 'rooftop') {
-      const bt = M.building;
+      const bt = M.building, roofs = [];
       for (let x = x0; x < x1; x += 26) for (let z = z0; z < z1; z += 26) {
         if ((Math.round(x / 26) % 4) === 0 || (Math.round(z / 26) % 4) === 0) continue; // streets
         if (occupied(x, z, 10)) continue;
         const h = 20 + Math.pow(rnd(), 1.6) * 90, w = 14 + rnd() * 8;
         box(x, gy + h / 2, z, w, h, w, bt);
+        roofs.push([x, gy + h, z, w, h]);
       }
+      this._roofDetail(g, roofs, rnd);
     } else {
       const cols = [0xd2452f, 0x2f6fd2, 0xe0a72f, 0x2fa36b, 0xe8e8e8].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.3 }));
       cols.forEach(c => { c.userData.own = true; });
@@ -256,6 +347,7 @@ export class GameController {
         box(x - 5, gy + 20, z, 1.4, 40, 1.4, crane); box(x + 5, gy + 20, z, 1.4, 40, 1.4, crane); box(x, gy + 41, z - 12, 2, 2, 46, crane);
       }
       for (let i = 0; i < 3; i++) { const x = bd.minX - 120 + i * 120, z = bd.minZ - 140; box(x, gy + 4, z, 80, 8, 16, cols[i % cols.length]); box(x - 30, gy + 12, z, 12, 10, 12, cols[4]); }
+      this._harborLife(g, bd, gy, rnd, cols);
     }
   }
   /* ---------- UI ---------- */
@@ -425,7 +517,7 @@ export class GameController {
     if (this.state !== 'running' && this.state !== 'paused') this.physics.setClass(c.cls);
   }
   // Cars unlock with campaign medals (Rally 5, Snow 10)
-  carUnlocked(k) { const need = (CAR_CLASSES[k] || {}).unlock || 0; return need === 0 || !this.menus || this.menus.campaignState().medals >= need; }
+  carUnlocked(k) { const need = (CAR_CLASSES[k] || {}).unlock || 0; return need === 0 || !this.menus || this.menus.allMedals() >= need; }
   setCar(patch) {
     Object.assign(this.carCfg, patch); Store.set('apex.car', this.carCfg); this._buildPlayerCar();
     if (patch.cls && (this.state === 'running' || this.state === 'paused')) this._msg('New car from the next run', 1.6);
@@ -635,15 +727,30 @@ export class GameController {
     if (this._booted) { this.$('splash').classList.add('out'); document.body.classList.remove('onsplash'); } // any real (re)start leaves the splash
     if (this.state === 'replay') { this.$('replayBar').classList.add('hidden'); document.body.classList.remove('replaying', 'freecam'); }
     const sp = this.track.spawn(); this.physics.reset(sp.pos, sp.yaw);
+    this.practice = null;
     this.state = countdown ? 'countdown' : 'ready'; this.cd = 3; this.cdShown = 0;
     this.raceTicks = 0; this.finalTime = null; this.nextCp = 0; this.splits = []; this.lastCp = null;
     this.lap = 1; this.lapStart = 0; this.lapTimes = [];
     if (this.state !== 'replay') this.$('replayBar').classList.add('hidden');
     this.ghost.start(); this.track.resetGates(); this.el.finish.classList.add('hidden');
+    if (!(this.pb && this.pb.splits) && !this._warmAS) { this._warmAS = setTimeout(() => { this._warmAS = 0; try { this._authorSplits(); } catch (e) { } }, 60); }
     this._delta('', null, 0); this._count(''); this.liveGap.setRef(this.pb && this.pb.ghost); this._gapShown = null; this.snapCam = true; this.cpSpeed = 0; this.fx.clear(); this.trapT = 0;
     this._msg(countdown ? this.track.def.name : (this.touchMode ? 'Press GAS to start' : 'Press W / ↑ to start'));
   }
   quickRestart() { if (this.state === 'intro') { this.audio.init(); this.restart(true); return; } this.restart(false); }
+  /* Editor "test from here": a practice run that starts on block idx. Checkpoints behind it count as passed;
+     the run is timed but never saved as a PB or medal. */
+  practiceFrom(idx) {
+    const b = this.track.blocks[idx]; if (!b || b.isPath) return false;
+    this.restart(false);
+    const [x, z] = b.toWorld(0, -6); this.physics.reset(new THREE.Vector3(x, b.by, z), b.ang);
+    this.practice = { idx };
+    this.nextCp = this.track.blocks.filter(o => o.type === 'checkpoint' && o.idx < idx).length;
+    for (const o of this.track.blocks) if (o.type === 'checkpoint' && o.idx < idx) this.track.setGatePassed(o, true);
+    this.ghost.setPlayback(null); this.liveGap.setRef(null); this.snapCam = true;
+    this._msg('Practice from here · not saved', 2.2);
+    return true;
+  }
   respawn() {
     this.liveGap.resync();
     if (this.state !== 'running') { if (this.state === 'finished' || this.state === 'replay') this.restart(false); return; }
@@ -718,7 +825,7 @@ export class GameController {
       if (k === 'reset') this._msg('RESET', 0.8);
     }
     if (e.wall > 7) this.audio.thump(Math.min(1, e.wall / 30));
-    if (e.land > 6) this.audio.thump(Math.min(1, e.land / 25));
+    if (e.land > 4) this.audio.land(Math.min(1, e.land / 25));
   }
   _onGate(b, t) {
     if (this.state !== 'running') return;
@@ -742,12 +849,29 @@ export class GameController {
   _split(t) {
     const i = this.splits.length; this.splits.push(t);
     const ref = this.pb && this.pb.splits ? this.pb.splits[i] : null;
-    if (ref != null) { const d = t - ref; this._delta(fmtDelta(d), d <= 0 ? 'good' : 'bad', 2.8); this.audio.cp(d <= 0 ? 1 : -1); }
+    if (ref != null) { const d = t - ref; this._delta(fmtDelta(d), d <= 0 ? 'good' : 'bad', 2.8); this.audio.cp(d <= 0 ? 1 : -1); return; }
+    // no PB yet: compare with gold-medal pace (the author's splits x 1.08)
+    const as = this._authorSplits();
+    if (as && as[i] != null) { const d = t - as[i] * 1.08; this._delta(`${fmtDelta(d)} gold`, d <= 0 ? 'good' : 'bad', 2.8); this.audio.cp(d <= 0 ? 1 : -1); }
     else { this._delta(fmtTime(t), 'neutral', 2.8); this.audio.cp(0); }
+  }
+  // Author splits are cached per track layout and lap count (one autopilot run, done the first time they are needed)
+  _authorSplits() {
+    const key = `apex.asplits.${AUTOPILOT_VERSION}.L${this.laps}.${hashStr(JSON.stringify(this.track.def.blocks))}`;
+    if (this._asKey === key) return this._as;
+    let s = Store.get(key, null);
+    if (!s) { const r = runAutopilot(this.track, { laps: this.laps }); s = r.ok ? r.splits.map(x => Math.round(x * 1000) / 1000) : []; Store.set(key, s); }
+    this._asKey = key; this._as = s; return s;
   }
   _finish(t) {
     const P = this.physics; this.state = 'finished'; this.finalTime = t; this.ghost.record(t, P.pos, P.quat);
     this.splits.push(t);
+    if (this.practice) { // editor practice run: show the time, store nothing
+      const $ = this.$; this.lastRun = { frames: this.ghost.frames.slice(), time: t, isPB: false };
+      $('ftTime').textContent = fmtTime(t); $('ftDelta').textContent = ''; $('ftTitle').textContent = 'PRACTICE RUN · NOT SAVED';
+      $('ftPb').textContent = 'From block ' + (this.practice.idx + 1); $('ftMedal').textContent = ''; $('ftLaps').innerHTML = ''; $('ftNext').classList.add('hidden');
+      this._delta(fmtTime(t), 'neutral', 4); this.el.finish.classList.remove('hidden'); this.audio.fanfare(false); return;
+    }
     const old = this.pb, isPB = !old || t < old.time;
     this.lastRun = { frames: this.ghost.frames.slice(), time: t, isPB };
     const $ = this.$;
@@ -898,7 +1022,7 @@ export class GameController {
   }
   _musicState() {
     if (!this.audio.ctx) return;
-    const want = ['intro', 'menu', 'editor'].includes(this.state) ? 'menu' : 'race';
+    const want = ['intro', 'menu', 'editor'].includes(this.state) ? 'menu' : 'race-' + ((this.track && this.track.def.theme) || 'stadium');
     if (this.music.mode !== want) this.music.play(want);
   }
   _tutBlock() { const b = this.physics.groundBlock; if (b) this._tutMax = Math.max(this._tutMax || 0, b.idx); return this._tutMax || 0; }
@@ -1068,7 +1192,7 @@ export class GameController {
     // keep the shadow camera centred on the car
     if (this.shadowsOn) { this.sun.target.position.copy(_pos); this.sun.position.copy(_pos).addScaledVector(this.sunDir, 200); }
     if (replay) this._replayCamera(dt); else this._camera(dt);
-    this.fx.applyShake(this.camera, dt); this.rainFx.update(dt, this.camera);
+    this.fx.applyShake(this.camera, dt); this.rainFx.update(dt, this.camera); this._animEnv(dt);
     this.A.T.turbo.offset.y = (this.A.T.turbo.offset.y - dt * 2.6) % 1;
     this.sky.material.uniforms.time.value += dt;
     this.A.T.seaN.offset.x = (this.A.T.seaN.offset.x + dt * 0.004) % 1; this.A.T.seaN.offset.y = (this.A.T.seaN.offset.y + dt * 0.0025) % 1;
@@ -1098,7 +1222,12 @@ export class GameController {
     if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) this.el.msg.textContent = ''; }
     if (this.countT > 0 && this.state !== 'countdown') { this.countT -= dt; if (this.countT <= 0) this._count(''); }
     if (replay) this.audio.update(speed / T.maxSpeed, speed > 5 ? 1 : 0, 0, true, true);
-    else this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && !P.engineOff && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro');
+    else {
+      const gb = P.groundBlock, surface = !gb ? 'grass' : P.onWater ? 'water' : gb.surface || 'road';
+      const use = P.latA != null && P.latLimit ? P.latA / P.latLimit : 0;
+      this.audio.update(Math.abs(P.vf) / T.maxSpeed, this.lastInp.throttle && !P.engineOff && this.state === 'running' ? 1 : 0, P.slip, P.grounded, this.state !== 'intro',
+        { use, boost: P.boostT > 0 ? P.boostMul : 0, surface, speed: speed });
+    }
     this.bloom.render();
   }
   /* Visual suspension: the body pitches under acceleration and braking, rolls in corners and bounces on

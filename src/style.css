@@ -306,3 +306,11 @@ body.paused #touch,body.paused #tl{opacity:.2;pointer-events:none}
 body.replaying #touch{display:none}
 body.freecam canvas{cursor:grab;touch-action:none}
 body.touch.replaying #replayBar{top:auto;bottom:calc(14px + env(safe-area-inset-bottom))}
+
+/* v1.12 seasons and tier runs */
+.cpg-seasons{margin-left:10px}.cpg-seasons button{padding:5px 12px;font-size:12px}
+.cpg-tier{grid-template-columns:104px repeat(5,1fr)}
+.cpg-lab b{font-size:13px;line-height:1.1}
+.cpg-run{margin-top:3px;align-self:flex-start;border:1px solid var(--br);background:rgba(41,211,255,.12);color:#fff;border-radius:8px;font:700 10.5px var(--mono);padding:2px 6px;cursor:pointer;display:flex;align-items:center;gap:4px;white-space:nowrap}
+.cpg-run .dot{position:static;width:8px;height:8px}
+.cpg-seasons button{white-space:nowrap}

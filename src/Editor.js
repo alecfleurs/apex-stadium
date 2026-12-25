@@ -69,6 +69,9 @@ export class TrackEditor {
     on('edView', () => { this.cam.yaw += Math.PI / 2; });
     on('edExit', () => { this.close(false); this.g.menus.showHome(); });
     on('edTest', () => this.test());
+    on('edTestHere', () => this.test(true));
+    on('edTilt', () => { this.tiltI = ((this.tiltI || 0) + 1) % 3; this._sync(); });
+    on('edRepeat', () => { const R = [1, 2, 3, 4, 6, 8]; this.repeat = R[(R.indexOf(this.repeat || 1) + 1) % R.length]; this._sync(); });
     on('edSave', () => this.openSave());
     on('edSaveCancel', () => $('edSaveModal').classList.add('hidden'));
     on('edSaveOk', () => { this.save(); $('edSaveModal').classList.add('hidden'); });
@@ -84,6 +87,8 @@ export class TrackEditor {
     $('edCopy').classList.toggle('hidden', !(this.sel && this.sel.length)); $('edPaste').classList.toggle('hidden', !this.clip);
     $('edSurface').querySelector('b').textContent = { road: 'Road', dirt: 'Dirt', water: 'Water', ice: 'Ice' }[this.surface];
     $('edSize').querySelector('b').textContent = 'Size ' + this.size;
+    $('edTilt').querySelector('b').textContent = ['Tilt 55°', 'Tilt 30°', 'Top'][this.tiltI || 0];
+    $('edRepeat').querySelector('b').textContent = '×' + (this.repeat || 1);
     $('edLevel').textContent = 'L' + this.cursor.y;
     $('edUndo').disabled = !this.hist.length;
     document.body.classList.toggle('erasing', this.tool === 'erase');
@@ -95,7 +100,7 @@ export class TrackEditor {
     s += !hasStart ? '⚠ needs a start' : closed ? '✓ circuit' : hasFinish ? '✓ sprint' : '⚠ needs a finish or a closed loop';
     this.$('edStatus').textContent = s;
     this.ready = hasStart && (closed || hasFinish);
-    this.$('edTest').disabled = !this.ready;
+    this.$('edTest').disabled = !this.ready; this.$('edTestHere').disabled = !this.ready;
   }
   /* ---------- open / close ---------- */
   // def: track to edit (null = new). id: existing editable id to overwrite, or null to create a new one.
@@ -139,12 +144,17 @@ export class TrackEditor {
     const b = new Block(def, 0), lo = b.gy + (def.type === 'ramp_down' ? -1 : 0), hi = b.gy + (def.type === 'ramp_up' ? 1 : 0) + (b.isLoop ? 4 : b.isWall ? 3 : 0);
     return b.cells().map(([x, z]) => ({ x, z, lo, hi }));
   }
+  // place a piece; with ×N repeat it is laid N times in a row, stopping at the first one that does not fit
   place(rawTok) {
+    const n = rawTok === 'ST' ? 1 : this.repeat || 1;
+    for (let k = 0; k < n; k++) if (!this._placeOne(rawTok, k > 0)) { if (k) this.g._msg(`Placed ${k} of ${n}`, 1.4); break; }
+  }
+  _placeOne(rawTok, chained) {
     let tok = rawTok.replace('*', String(this.size));
     if (this.surface !== 'road' && (/^[SC]$/.test(tok) || /^[RL]\d$/.test(tok))) tok += SURF[this.surface];
     const st = { ...this.cursor }, out = { blocks: [], cells: [] };
     applyToken(st, tok, out);
-    if (out.blocks.some(b => b.gridPos[1] < 0) || st.y < 0) { this.g._msg('Can\u2019t build below ground level', 1.6); return; }
+    if (out.blocks.some(b => b.gridPos[1] < 0) || st.y < 0) { this.g._msg('Can\u2019t build below ground level', 1.6); return false; }
     let blocks = this.blocks;
     if (tok === 'ST') blocks = blocks.filter(b => b.type !== 'start'); // only one start: placing it moves it
     const c0 = this.cursor, at = blocks.findIndex(b => b.gridPos[0] === c0.x && b.gridPos[1] === c0.y && b.gridPos[2] === c0.z && b.type !== 'start');
@@ -153,14 +163,14 @@ export class TrackEditor {
     const taken = [];
     for (const b of blocks) taken.push(...this._spans(b));
     for (const nb of out.blocks) for (const c of this._spans(nb)) {
-      if (taken.some(o => o.x === c.x && o.z === c.z && !(o.hi + 2 <= c.lo || c.hi + 2 <= o.lo))) { this.g._msg('That space is taken: erase first, or change level', 1.8); this._flash(); return; }
+      if (taken.some(o => o.x === c.x && o.z === c.z && !(o.hi + 2 <= c.lo || c.hi + 2 <= o.lo))) { if (!chained) { this.g._msg('That space is taken: erase first, or change level', 1.8); this._flash(); } return false; }
     }
-    this._snapshot();
+    if (!chained) this._snapshot();
     if (replaced >= 0) blocks.splice(replaced, 0, ...out.blocks); else blocks = [...blocks, ...out.blocks];
     this.blocks = blocks; this.cursor = st; this.cam.follow = true;
     if (navigator.vibrate) navigator.vibrate(8);
     this.g.audio.tone(660, 0.05, { type: 'triangle', vol: 0.06 });
-    this._rebuild(); this._sync();
+    this._rebuild(); this._sync(); return true;
   }
   eraseAt(cx, cz) {
     let best = -1, bd = Infinity;
@@ -249,11 +259,23 @@ export class TrackEditor {
     g._capCustom(); Store.set('apex.custom', g.customTracks);
     return def;
   }
-  test() {
+  test(fromHere) {
     if (!this.ready) return;
     try { this._persist(); } catch (e) { this.g._msg(e.message, 2.5); return; }
+    const c = this.cursor;
+    let at = -1;
+    if (fromHere) { // the block under the cursor, else the one the cursor continues from
+      const key = d => `${d.gridPos[0]},${d.gridPos[1]},${d.gridPos[2]}`, here = `${c.x},${c.y},${c.z}`;
+      const target = this.blocks.find(d => key(d) === here) || this.blocks.find(d => { const e = this._exitCursor(d); return e && e.x === c.x && e.y === c.y && e.z === c.z; });
+      at = target ? target : -1;
+    }
     this.close(false);
     this.g.loadTrack(this.meta.id, false);
+    if (at !== -1) {
+      const tb = this.g.track.blocks.find(b => b.gx === at.gridPos[0] && b.gy === at.gridPos[1] && b.gz === at.gridPos[2] && b.type === at.type);
+      if (tb && this.g.practiceFrom(tb.idx)) return;
+      this.g._msg('Can\u2019t start there · testing from the start', 2);
+    }
     this.g._msg('Test drive · Settings → Edit to keep building', 2.5);
   }
   openSave() {
@@ -297,7 +319,8 @@ export class TrackEditor {
     const cam = this.g.camera, C = this.cam, c = this.cursor;
     if (C.follow) { const k = 1 - Math.exp(-5 * dt); C.tx += (c.x * CELL - C.tx) * k; C.tz += (c.z * CELL - C.tz) * k; }
     C.ty += (c.y * LEVEL - C.ty) * (1 - Math.exp(-5 * dt));
-    cam.position.set(C.tx + Math.sin(C.yaw) * C.dist * 0.72, C.ty + C.dist, C.tz + Math.cos(C.yaw) * C.dist * 0.72);
+    const [hk, vk] = [[0.72, 1], [1.25, 0.72], [0.12, 1.15]][this.tiltI || 0]; // 55°, 30°, almost straight down
+    cam.position.set(C.tx + Math.sin(C.yaw) * C.dist * hk, C.ty + C.dist * vk, C.tz + Math.cos(C.yaw) * C.dist * hk);
     cam.up.set(0, 1, 0); cam.lookAt(C.tx, C.ty, C.tz);
     if (cam.fov !== 50 || cam.near !== 0.5) { cam.fov = 50; cam.near = 0.5; cam.updateProjectionMatrix(); }
     this.g.sky.position.copy(cam.position);
